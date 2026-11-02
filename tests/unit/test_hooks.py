@@ -191,13 +191,13 @@ def test_fire_hook_calls_callback():
         called_with.append(ctx)
 
     ctx = AfterRenderContext(prompt="hello")
-    asyncio.get_event_loop().run_until_complete(_fire_hook(my_hook, ctx))
+    asyncio.run(_fire_hook(my_hook, ctx))
     assert called_with == [ctx]
 
 
 def test_fire_hook_skips_none():
     # Should not raise
-    asyncio.get_event_loop().run_until_complete(_fire_hook(None, "anything"))
+    asyncio.run(_fire_hook(None, "anything"))
 
 
 def _new_toolkit(*, prompt_formatter=None):
