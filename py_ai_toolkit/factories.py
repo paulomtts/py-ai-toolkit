@@ -1,3 +1,5 @@
+from typing import Any
+
 from py_ai_toolkit.adapters import InstructorAdapter, Jinja2Adapter, PydanticAdapter
 from py_ai_toolkit.core.ports import (
     ClassifierPort,
@@ -13,6 +15,7 @@ def create_llm_client(
     api_key: str,
     base_url: str | None = None,
     reasoning_effort: str | None = None,
+    http_client: Any | None = None,
 ) -> LLMPort:
     """
     Factory function to create an LLMClient instance with default configuration.
@@ -20,6 +23,9 @@ def create_llm_client(
     Args:
         model (Optional[str]): The model to use for completions. Defaults to LLM_MODEL env var.
         embedding_model (Optional[str]): The model to use for embeddings. Defaults to EMBEDDING_MODEL env var.
+        http_client (Optional[Any]): An async HTTP client the installed openai SDK accepts
+            (an ``httpx.AsyncClient``) for the OpenAI client to send its requests through.
+            Defaults to None, which lets the SDK build its own.
 
     Returns:
         LLMClient: Configured LLM client instance
@@ -33,6 +39,7 @@ def create_llm_client(
         api_key=api_key,
         base_url=base_url,
         reasoning_effort=reasoning_effort,
+        http_client=http_client,
     )
 
 
@@ -60,6 +67,7 @@ def create_classifier(
     api_key: str,
     model: str = "jev-latest",
     base_url: str | None = None,
+    http_client: Any | None = None,
 ) -> ClassifierPort:
     """
     Factory function to create a Jev classifier instance.
@@ -68,6 +76,8 @@ def create_classifier(
         api_key (str): The Jev API key.
         model (str): The Jev model to classify with. Defaults to "jev-latest".
         base_url (Optional[str]): Jev API base URL override. Defaults to None.
+        http_client (Optional[Any]): An ``httpx2.AsyncClient`` for the TypeSafe SDK to send
+            its requests through. Defaults to None, which lets the SDK build its own.
 
     Returns:
         ClassifierPort: Configured classifier instance backed by JevAdapter
@@ -82,4 +92,6 @@ def create_classifier(
             "The Jev classifier requires the 'jev' extra: "
             "pip install 'py-ai-toolkit[jev]'."
         ) from exc
-    return JevAdapter(api_key=api_key, model=model, base_url=base_url)
+    return JevAdapter(
+        api_key=api_key, model=model, base_url=base_url, http_client=http_client
+    )

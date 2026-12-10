@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator
 from http import HTTPStatus
+from typing import Any
 
 import instructor
 from openai import AsyncOpenAI
@@ -27,6 +28,7 @@ class InstructorAdapter(LLMPort):
         api_key: str,
         base_url: str | None = None,
         reasoning_effort: str | None = None,
+        http_client: Any | None = None,
     ):
         self._model = model
         self._embedding_model = embedding_model
@@ -37,6 +39,8 @@ class InstructorAdapter(LLMPort):
         }
         if not base_url:
             client_kwargs["base_url"] = "http://localhost:11434/v1"
+        if http_client is not None:
+            client_kwargs["http_client"] = http_client
         self.openai_client = AsyncOpenAI(**client_kwargs)  # type: ignore
         instructor_kwargs = {
             "client": self.openai_client,

@@ -52,7 +52,22 @@ class PyAIToolkit:
         main_model_config: LLMConfig | None = None,
         alternative_models_configs: list[LLMConfig] | None = None,
         classifier_config: ClassifierConfig | None = None,
+        http_client: Any | None = None,
     ):
+        """
+        Args:
+            main_model_config (Optional[LLMConfig]): The main model's configuration.
+                Defaults to one read from the LLM_* env vars.
+            alternative_models_configs (Optional[list[LLMConfig]]): Configurations for
+                fallback models.
+            classifier_config (Optional[ClassifierConfig]): The Jev classifier's
+                configuration.
+            http_client (Optional[Any]): An async HTTP client the installed openai SDK
+                accepts (an ``httpx.AsyncClient``), shared by the main and every
+                alternative model's OpenAI client so they reuse its connection pool.
+                The caller owns it and closes it. The classifier keeps its own client.
+                Defaults to None, which lets each OpenAI client build its own.
+        """
         if main_model_config is None:
             main_model_config = LLMConfig()
         self.llm_client = create_llm_client(
@@ -63,11 +78,12 @@ class PyAIToolkit:
             base_url=main_model_config.base_url or os.getenv("LLM_BASE_URL", ""),
             reasoning_effort=main_model_config.reasoning_effort
             or os.getenv("LLM_REASONING_EFFORT", ""),
+            http_client=http_client,
         )
         self.alternative_llm_clients = []
         if alternative_models_configs:
             self.alternative_llm_clients = [
-                create_llm_client(**config.model_dump())
+                create_llm_client(**config.model_dump(), http_client=http_client)
                 for config in alternative_models_configs
             ]
         self.prompt_formatter = create_prompt_formatter()

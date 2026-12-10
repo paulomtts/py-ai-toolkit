@@ -8,7 +8,8 @@ The main class for interacting with LLMs and managing response models.
 PyAIToolkit(
     main_model_config: LLMConfig | None = None,
     alternative_models_configs: list[LLMConfig] | None = None,
-    classifier_config: ClassifierConfig | None = None
+    classifier_config: ClassifierConfig | None = None,
+    http_client: Any | None = None,
 )
 ```
 
@@ -17,6 +18,7 @@ PyAIToolkit(
 - `main_model_config` (LLMConfig | None): Primary LLM configuration
 - `alternative_models_configs` (list[LLMConfig] | None): Optional list of alternative models for load balancing
 - `classifier_config` (ClassifierConfig | None): Optional Jev classifier settings. Unset fields fall back to `CLASSIFIER_API_KEY`, `CLASSIFIER_MODEL` (default `"jev-latest"`) and `CLASSIFIER_BASE_URL`, read here at construction. A classifier is built only if this is passed or `CLASSIFIER_API_KEY` is set; otherwise `classifier` is `None`. See the [Classifier guide](../guide/classifier.md).
+- `http_client` (Any | None): Optional async HTTP client that the installed `openai` SDK accepts (an `httpx.AsyncClient`). The main model and every alternative model send their requests through it, so several toolkits built on one client share its connection pool. The caller owns the client and closes it. The classifier keeps its own client; pass one to `create_classifier(..., http_client=...)` instead. When `None`, each OpenAI client builds its own, as before 0.9.0.
 
 **Raises:**
 

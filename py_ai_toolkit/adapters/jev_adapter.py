@@ -151,13 +151,17 @@ class JevAdapter(ClassifierPort):
         api_key: str,
         model: str = "jev-latest",
         base_url: str | None = None,
+        http_client: Any | None = None,
     ):
         self._model = model
-        self._client = AsyncTypeSafeClient(
-            api_key=api_key,
-            model=model,
-            base_url=base_url,
-        )
+        client_kwargs: dict[str, Any] = {
+            "api_key": api_key,
+            "model": model,
+            "base_url": base_url,
+        }
+        if http_client is not None:
+            client_kwargs["http_client"] = http_client
+        self._client = AsyncTypeSafeClient(**client_kwargs)
 
     async def classify(
         self,
