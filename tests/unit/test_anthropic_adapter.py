@@ -7,19 +7,19 @@ import pytest
 anthropic = pytest.importorskip("anthropic")
 httpx2 = pytest.importorskip("httpx2")
 
-from pydantic import BaseModel  # noqa: E402
+from pydantic import BaseModel
 
-from py_ai_toolkit import factories  # noqa: E402
-from py_ai_toolkit.adapters import anthropic_adapter as anthropic_adapter_module  # noqa: E402
-from py_ai_toolkit.adapters.anthropic_adapter import (  # noqa: E402
+from py_ai_toolkit import factories
+from py_ai_toolkit.adapters import anthropic_adapter as anthropic_adapter_module
+from py_ai_toolkit.adapters.anthropic_adapter import (
     DEFAULT_MAX_TOKENS,
     AnthropicAdapter,
     split_system,
 )
-from py_ai_toolkit.adapters.instructor_adapter import InstructorAdapter  # noqa: E402
-from py_ai_toolkit.core.domain.errors import LLMAdapterError  # noqa: E402
-from py_ai_toolkit.core.domain.schemas import LLMConfig  # noqa: E402
-from py_ai_toolkit.core.toolkit import PyAIToolkit  # noqa: E402
+from py_ai_toolkit.adapters.instructor_adapter import InstructorAdapter
+from py_ai_toolkit.core.domain.errors import LLMAdapterError
+from py_ai_toolkit.core.domain.schemas import LLMConfig
+from py_ai_toolkit.core.toolkit import PyAIToolkit
 
 
 class Purchase(BaseModel):
