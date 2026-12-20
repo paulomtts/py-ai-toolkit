@@ -16,6 +16,8 @@ def create_llm_client(
     base_url: str | None = None,
     reasoning_effort: str | None = None,
     http_client: Any | None = None,
+    provider: str | None = "openai",
+    max_tokens: int | None = None,
 ) -> LLMPort:
     """
     Factory function to create an LLMClient instance with default configuration.
@@ -26,13 +28,37 @@ def create_llm_client(
         http_client (Optional[Any]): An async HTTP client the installed openai SDK accepts
             (an ``httpx.AsyncClient``) for the OpenAI client to send its requests through.
             Defaults to None, which lets the SDK build its own.
+        provider (Optional[str]): "openai" (default, also when None) or "anthropic".
+        max_tokens (Optional[int]): The output cap for Anthropic requests, which require
+            one; defaults to 16000 there. The OpenAI provider does not send it.
 
     Returns:
         LLMClient: Configured LLM client instance
 
     Raises:
-        ValueError: If required configuration is missing
+        ImportError: If provider is "anthropic" and the 'anthropic' extra is missing
+        ValueError: If the provider is unknown
     """
+    provider = provider or "openai"
+    if provider == "anthropic":
+        try:
+            from py_ai_toolkit.adapters.anthropic_adapter import AnthropicAdapter
+        except ImportError as exc:
+            raise ImportError(
+                "The Anthropic provider requires the 'anthropic' extra: "
+                "pip install 'py-ai-toolkit[anthropic]'."
+            ) from exc
+        return AnthropicAdapter(
+            model=model,
+            embedding_model=embedding_model,
+            api_key=api_key,
+            base_url=base_url,
+            reasoning_effort=reasoning_effort,
+            http_client=http_client,
+            max_tokens=max_tokens,
+        )
+    if provider != "openai":
+        raise ValueError(f"Unknown LLM provider {provider!r}.")
     return InstructorAdapter(
         model=model,
         embedding_model=embedding_model,

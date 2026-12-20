@@ -1,8 +1,8 @@
 import os
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 S = TypeVar("S", bound=BaseModel)
 
@@ -17,6 +17,12 @@ class LLMConfig(BaseModel):
     api_key: str | None = os.getenv("LLM_API_KEY", "")
     base_url: str | None = os.getenv("LLM_BASE_URL", "")
     reasoning_effort: str | None = os.getenv("LLM_REASONING_EFFORT", "")
+    provider: Literal["openai", "anthropic"] | None = Field(
+        default=os.getenv("LLM_PROVIDER") or None, validate_default=True
+    )
+    max_tokens: int | None = Field(
+        default=os.getenv("LLM_MAX_TOKENS") or None, gt=0, validate_default=True
+    )
 
 
 class CompletionResponse(BaseModel, Generic[S]):
