@@ -79,6 +79,12 @@ class PyAIToolkit:
             reasoning_effort=main_model_config.reasoning_effort
             or os.getenv("LLM_REASONING_EFFORT", ""),
             http_client=http_client,
+            provider=main_model_config.provider
+            or os.getenv("LLM_PROVIDER")
+            or "openai",
+            max_tokens=main_model_config.max_tokens
+            or int(os.getenv("LLM_MAX_TOKENS") or 0)
+            or None,
         )
         self.alternative_llm_clients = []
         if alternative_models_configs:

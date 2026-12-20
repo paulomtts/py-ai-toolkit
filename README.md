@@ -28,6 +28,8 @@ Additionally, we provide `grafo` out of the box for convenient workflow building
 | `LLM_BASE_URL` | Base URL for the API |
 | `EMBEDDING_MODEL` | Embedding model identifier |
 | `LLM_REASONING_EFFORT` | Reasoning effort (e.g. `low`, `medium`, `high`) |
+| `LLM_PROVIDER` | `openai` (default) or `anthropic` |
+| `LLM_MAX_TOKENS` | Output cap; Anthropic only, defaults to 16000 there |
 
 You can also pass an `LLMConfig` directly:
 
@@ -36,6 +38,26 @@ from py_ai_toolkit import PyAIToolkit, LLMConfig
 
 toolkit = PyAIToolkit(main_model_config=LLMConfig(model="gpt-4o", api_key="..."))
 ```
+
+### Anthropic
+
+Install the extra with `uv add 'py-ai-toolkit[anthropic]'`, then pick the provider:
+
+```python
+toolkit = PyAIToolkit(
+    main_model_config=LLMConfig(model="claude-opus-5-5", provider="anthropic")
+)
+```
+
+The API key and base URL fall back to the Anthropic SDK's own defaults
+(`ANTHROPIC_API_KEY`, `ANTHROPIC_BASE_URL`) when `api_key`/`base_url` are empty.
+`asend`, `chat` and `stream` return the same `CompletionResponse` as on OpenAI:
+the Anthropic reply is presented as an OpenAI `ChatCompletion`/`ChatCompletionChunk`,
+with `usage.prompt_tokens` counting input plus cache read and cache write tokens.
+`reasoning_effort` becomes `output_config.effort` (`minimal`/`none` map to `low`).
+Structured calls use instructor's tools mode with `tool_choice` on `auto`, because
+current Claude models reject a forced tool choice. Anthropic has no embedding model,
+so `embed` raises on this provider: embed with a toolkit configured for OpenAI.
 
 ## About Grafo
 Grafo (see Recommended Docs below) is a library for building executable DAGs where each node contains a coroutine. Since the DAG abstraction fits particularly well into AI-driven building, we provide the `BaseWorkflow` class with:
