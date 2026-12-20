@@ -1,4 +1,4 @@
-__version__ = "0.9.0"
+__version__ = "0.10.0"
 
 from grafo import Chunk, Node, TreeExecutor
 
