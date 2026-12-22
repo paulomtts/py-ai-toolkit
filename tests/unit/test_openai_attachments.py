@@ -319,3 +319,94 @@ def test_toolkit_asend_sends_the_file_part_and_returns_the_structured_answer():
 
     assert response.response_model.model_dump() == {"product": "apple", "quantity": 5}
     assert requests[0]["messages"][1] == {"role": "user", "content": [PDF_PART]}
+
+
+def _causes(exc: BaseException) -> list[BaseException]:
+    chain = []
+    current: BaseException | None = exc
+    while current is not None and len(chain) < 10:
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    return chain
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize(
+    ("status", "provider_error"),
+    [(400, openai.BadRequestError), (422, openai.UnprocessableEntityError)],
+)
+def test_a_refused_request_with_attachments_raises_a_clear_error(
+    method, status, provider_error
+):
+    adapter, requests = _adapter(_error(status))
+
+    with pytest.raises(LLMAdapterError) as raised:
+        asyncio.run(_call(adapter, method, SYSTEM_ONLY, [PDF, PNG]))
+
+    message = str(raised.value)
+    assert message == (
+        "the endpoint refused a request with attachments (application/pdf, "
+        f"image/png) for model 'gpt-test': {status} this model cannot read files"
+    )
+    assert raised.value.__cause__ is not None
+    assert any(isinstance(cause, provider_error) for cause in _causes(raised.value))
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_the_refusal_error_holds_no_file_bytes(method):
+    adapter, _ = _adapter(_error(400))
+
+    with pytest.raises(LLMAdapterError) as raised:
+        asyncio.run(_call(adapter, method, SYSTEM_ONLY, [PDF]))
+
+    message = str(raised.value)
+    assert "base64" not in message
+    assert _data_url("application/pdf", PDF_BYTES).split(",")[1][:40] not in message
+    assert len(message) < 200
+
+
+async def _sdk_call(adapter, method):
+    """The provider call the adapter wraps, made directly: the unchanged path."""
+    if method == "asend":
+        return await adapter.client.chat.completions.create_with_completion(
+            response_model=Purchase, model="gpt-test", messages=SYSTEM_ONLY
+        )
+    return await adapter.openai_client.chat.completions.create(
+        model="gpt-test", messages=SYSTEM_ONLY, stream=method == "stream"
+    )
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("attachments", [None, ()])
+def test_a_refused_request_without_attachments_raises_what_it_raised_before(
+    method, attachments
+):
+    adapter, _ = _adapter(_error(400))
+    control, _ = _adapter(_error(400))
+
+    with pytest.raises(Exception) as raised:
+        asyncio.run(_call(adapter, method, SYSTEM_ONLY, attachments))
+    with pytest.raises(Exception) as unchanged_path:
+        asyncio.run(_sdk_call(control, method))
+
+    assert not isinstance(raised.value, LLMAdapterError)
+    assert type(raised.value) is type(unchanged_path.value)
+    assert any(isinstance(c, openai.BadRequestError) for c in _causes(raised.value))
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize(
+    ("status", "provider_error"),
+    [(429, openai.RateLimitError), (500, openai.InternalServerError)],
+)
+def test_other_statuses_with_attachments_are_not_turned_into_the_refusal(
+    method, status, provider_error
+):
+    adapter, _ = _adapter(_error(status))
+
+    with pytest.raises(Exception) as raised:
+        asyncio.run(_call(adapter, method, SYSTEM_ONLY, [PDF]))
+
+    assert not isinstance(raised.value, LLMAdapterError)
+    assert any(isinstance(cause, provider_error) for cause in _causes(raised.value))

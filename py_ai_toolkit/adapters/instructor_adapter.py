@@ -1,10 +1,11 @@
 import base64
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Iterator, Sequence
+from contextlib import contextmanager
 from http import HTTPStatus
 from typing import Any
 
 import instructor
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, BadRequestError, UnprocessableEntityError
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
 from py_ai_toolkit.core.domain.errors import LLMAdapterError
@@ -76,6 +77,34 @@ def with_attachments(
     return result
 
 
+_REFUSALS = (BadRequestError, UnprocessableEntityError)
+_CAUSE_DEPTH = 5
+
+
+def _find_refusal(
+    exc: BaseException,
+) -> BadRequestError | UnprocessableEntityError | None:
+    """
+    Looks through an exception and its causes for the provider's 400 or 422, which
+    instructor may have wrapped in its own retry exception.
+    """
+    current: BaseException | None = exc
+    for _ in range(_CAUSE_DEPTH):
+        if current is None:
+            return None
+        if isinstance(current, _REFUSALS):
+            return current
+        current = current.__cause__ or current.__context__
+    return None
+
+
+def _provider_message(error: BadRequestError | UnprocessableEntityError) -> str:
+    body = error.body
+    if isinstance(body, dict) and isinstance(body.get("message"), str):
+        return body["message"]
+    return error.message
+
+
 class InstructorAdapter(LLMPort):
     """
     Instructor implementation of the LLM port.
@@ -109,6 +138,26 @@ class InstructorAdapter(LLMPort):
         if reasoning_effort:
             instructor_kwargs["reasoning_effort"] = reasoning_effort
         self.client = instructor.from_openai(**instructor_kwargs)
+
+    @contextmanager
+    def _refusals(self, attachments: Sequence[Attachment] | None) -> Iterator[None]:
+        """
+        Turns a 400 or 422 answered to a request that carried attachments into an
+        LLMAdapterError naming them, chained from the provider's error. Every other
+        error, and every error of a call without attachments, passes untouched.
+        """
+        try:
+            yield
+        except Exception as exc:
+            refusal = _find_refusal(exc) if attachments else None
+            if refusal is None:
+                raise
+            media_types = ", ".join(dict.fromkeys(a.media_type for a in attachments))
+            raise LLMAdapterError(
+                f"the endpoint refused a request with attachments ({media_types}) "
+                f"for model '{self._model}': {refusal.status_code} "
+                f"{_provider_message(refusal)}"
+            ) from exc
 
     async def embed(self, text: str) -> EmbeddingResponse:
         """
@@ -160,11 +209,12 @@ class InstructorAdapter(LLMPort):
         Returns:
             str: The response from the LLM
         """
-        output: ChatCompletion = await self.openai_client.chat.completions.create(
-            model=self._model,
-            messages=with_attachments(messages, attachments or ()),  # type: ignore
-            stream=False,
-        )
+        with self._refusals(attachments):
+            output: ChatCompletion = await self.openai_client.chat.completions.create(
+                model=self._model,
+                messages=with_attachments(messages, attachments or ()),  # type: ignore
+                stream=False,
+            )
         response = output.choices[0].message.content
         if not response:
             raise LLMAdapterError(
@@ -191,29 +241,30 @@ class InstructorAdapter(LLMPort):
         Returns:
             AsyncGenerator[str, None]: The response from the LLM
         """
-        output: AsyncGenerator[
-            ChatCompletionChunk, None
-        ] = await self.openai_client.chat.completions.create(
-            model=self._model,
-            messages=with_attachments(messages, attachments or ()),  # type: ignore
-            stream=True,
-            stream_options={"include_usage": True},
-        )
-        last_chunk: ChatCompletionChunk | None = None
-        async for chunk in output:
-            last_chunk = chunk
-            response = chunk.choices[0].delta.content if chunk.choices else None
-            if not response:
-                continue
-            yield CompletionResponse(
-                completion=chunk,
-                content=response,
+        with self._refusals(attachments):
+            output: AsyncGenerator[
+                ChatCompletionChunk, None
+            ] = await self.openai_client.chat.completions.create(
+                model=self._model,
+                messages=with_attachments(messages, attachments or ()),  # type: ignore
+                stream=True,
+                stream_options={"include_usage": True},
             )
-        if last_chunk is not None and last_chunk.usage is not None:
-            yield CompletionResponse(
-                completion=last_chunk,
-                content="",
-            )
+            last_chunk: ChatCompletionChunk | None = None
+            async for chunk in output:
+                last_chunk = chunk
+                response = chunk.choices[0].delta.content if chunk.choices else None
+                if not response:
+                    continue
+                yield CompletionResponse(
+                    completion=chunk,
+                    content=response,
+                )
+            if last_chunk is not None and last_chunk.usage is not None:
+                yield CompletionResponse(
+                    completion=last_chunk,
+                    content="",
+                )
 
     async def asend(
         self,
@@ -226,20 +277,21 @@ class InstructorAdapter(LLMPort):
 
         Args:
             messages (list[dict[str, str]]): The messages to generate a response to
-            attachments (Sequence[Attachment] | None): Files sent with the messages
             response_model (Type[T]): The model to return the response as
+            attachments (Sequence[Attachment] | None): Files sent with the messages
 
         Returns:
             CompletionResponse[T]: The response from the LLM
         """
-        (
-            instance,
-            completion,
-        ) = await self.client.chat.completions.create_with_completion(
-            response_model=response_model,
-            model=self._model,
-            messages=with_attachments(messages, attachments or ()),  # type: ignore
-        )
+        with self._refusals(attachments):
+            (
+                instance,
+                completion,
+            ) = await self.client.chat.completions.create_with_completion(
+                response_model=response_model,
+                model=self._model,
+                messages=with_attachments(messages, attachments or ()),  # type: ignore
+            )
         if not instance:
             raise LLMAdapterError(
                 status_code=HTTPStatus.SERVICE_UNAVAILABLE.value,
