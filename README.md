@@ -118,6 +118,27 @@ response = await toolkit.asend(
 )
 ```
 
+### Attachments (PDFs and images):
+```python
+from py_ai_toolkit import Attachment, PyAIToolkit
+
+toolkit = PyAIToolkit()
+with open("invoice.pdf", "rb") as f:
+    pdf = Attachment(data=f.read(), media_type="application/pdf")
+
+response = await toolkit.asend(
+    response_model=Invoice,
+    template="Extract the invoice from the attached PDF.",
+    attachments=[pdf],
+)
+```
+`chat`, `stream`, `asend` and `run_task` take a keyword-only `attachments` parameter
+(`Sequence[Attachment] | None`), on both providers. Supported media types are
+`application/pdf`, `image/jpeg`, `image/png`, `image/gif` and `image/webp`. The files
+travel beside the rendered prompt, never inside it, and in `run_task` they are sent with
+the task and with every validation call. `attachments` is not a template variable: since
+0.11.0 a variable of that name raises `TypeError`. See the Attachments guide in the docs.
+
 ### Using run_task with validation:
 ```python
 from py_ai_toolkit import PyAIToolkit, LLMConfig

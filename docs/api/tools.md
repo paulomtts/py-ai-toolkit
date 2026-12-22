@@ -49,6 +49,9 @@ Execute a text-based chat task.
 ```python
 async def chat(
     template: str | None = None,
+    *,
+    hooks: Hooks | None = None,
+    attachments: Sequence[Attachment] | None = None,
     **kwargs: Any
 ) -> CompletionResponse
 ```
@@ -56,6 +59,8 @@ async def chat(
 **Parameters:**
 
 - `template` (str | None): Path to prompt template file or inline prompt string
+- `hooks` (Hooks | None): Optional hooks (fires the render and LLM-call hooks)
+- `attachments` (Sequence[Attachment] | None): Files (PDFs, images) sent with the prompt; never a template variable. See [Attachments](../guide/attachments.md)
 - `**kwargs`: Variables to inject into the template
 
 **Returns:** `CompletionResponse` with text content
@@ -79,6 +84,9 @@ Execute a structured task with typed response.
 async def asend(
     response_model: type[T],
     template: str | None = None,
+    *,
+    hooks: Hooks | None = None,
+    attachments: Sequence[Attachment] | None = None,
     **kwargs: Any
 ) -> CompletionResponse[T]
 ```
@@ -87,6 +95,8 @@ async def asend(
 
 - `response_model` (type[T]): Pydantic model defining the response structure
 - `template` (str | None): Path to prompt template file or inline prompt string
+- `hooks` (Hooks | None): Optional hooks (fires the render and LLM-call hooks)
+- `attachments` (Sequence[Attachment] | None): Files (PDFs, images) sent with the prompt; never a template variable. See [Attachments](../guide/attachments.md)
 - `**kwargs`: Variables to inject into the template
 
 **Returns:** `CompletionResponse[T]` with structured content
@@ -114,6 +124,9 @@ Execute a streaming task returning text incrementally.
 ```python
 async def stream(
     template: str | None = None,
+    *,
+    hooks: Hooks | None = None,
+    attachments: Sequence[Attachment] | None = None,
     **kwargs: Any
 ) -> AsyncGenerator[CompletionResponse, None]
 ```
@@ -121,6 +134,8 @@ async def stream(
 **Parameters:**
 
 - `template` (str | None): Path to prompt template file or inline prompt string
+- `hooks` (Hooks | None): Optional hooks (fires the render and LLM-call hooks)
+- `attachments` (Sequence[Attachment] | None): Files (PDFs, images) sent with the prompt; never a template variable. See [Attachments](../guide/attachments.md)
 - `**kwargs`: Variables to inject into the template
 
 **Returns:** `AsyncGenerator` yielding `CompletionResponse` chunks
@@ -266,7 +281,10 @@ async def run_task(
     response_model: type[T],
     kwargs: dict[str, Any],
     config: ValidationConfig | None = None,
-    echo: bool = False
+    echo: bool = False,
+    *,
+    hooks: Hooks | None = None,
+    attachments: Sequence[Attachment] | None = None
 ) -> T
 ```
 
@@ -277,6 +295,8 @@ async def run_task(
 - `kwargs` (dict[str, Any]): Template variables
 - `config` (ValidationConfig | None): Validation configuration. Defaults to a fresh `SingleShotValidationConfig()` per call
 - `echo` (bool): Enable debug logging
+- `hooks` (Hooks | None): Optional hooks (render, LLM-call, validation and retry hooks)
+- `attachments` (Sequence[Attachment] | None): Files sent with the task's prompt, again on each retry, and with every validation call. `kwargs` cannot hold an `attachments` key (`TypeError`). See [Attachments](../guide/attachments.md#run_task-and-validation)
 
 **Returns:** Instance of `response_model` with validated output
 

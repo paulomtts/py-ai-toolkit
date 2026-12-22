@@ -114,7 +114,10 @@ async def on_before_llm(ctx: BeforeLLMCallContext) -> None:
     print(ctx.messages)  # list[dict[str, str]] - messages sent to the API
     print(ctx.model)  # str - model name
     print(ctx.response_model)  # Type | None - None for chat/stream
+    print(ctx.attachments)  # tuple[Attachment, ...] - the call's files, () if none
 ```
+
+`ctx.messages` holds only the rendered prompt; the call's files are in `ctx.attachments`, never in the messages. See [Attachments](attachments.md#hooks).
 
 ### AfterLLMCallContext
 

@@ -20,6 +20,24 @@ print(result.product)  # Direct access to validated output
 print(result.quantity)
 ```
 
+## Attachments
+
+`run_task()` takes a keyword-only `attachments` parameter, a list of `Attachment` (PDFs or images), sent with the task's prompt. A retry sends them again, and every validation call receives them too, because an issue is judged against the task's input and the file is part of it; the validator's rendered input never includes the file's bytes. So the file is sent once per task attempt and once per validation call. Pass files only through this parameter: an `attachments` key inside `kwargs` raises `TypeError`. See [Attachments](attachments.md#run_task-and-validation).
+
+```python
+from py_ai_toolkit import Attachment
+
+result = await ait.run_task(
+    template="Extract the invoice from the attached PDF.",
+    response_model=Invoice,
+    kwargs={},
+    config=SingleShotValidationConfig(
+        issues=["Every amount is one printed in the PDF."]
+    ),
+    attachments=[Attachment(data=pdf_bytes, media_type="application/pdf")],
+)
+```
+
 ## About Grafo
 
 Under the hood, `run_task()` uses [grafo](https://github.com/paulomtts/grafo), a library for building executable DAGs (directed acyclic graphs). Each node in the graph contains an async coroutine, and grafo orchestrates execution respecting dependencies.

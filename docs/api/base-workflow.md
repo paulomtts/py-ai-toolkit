@@ -41,6 +41,7 @@ async def task(
     template: str | None = None,
     response_model: type[S] | None = None,
     echo: bool = False,
+    attachments: Sequence[Attachment] | None = None,
     **kwargs: Any
 ) -> str | S
 ```
@@ -50,6 +51,7 @@ async def task(
 - `template` (str | None): Prompt template (file path or inline string)
 - `response_model` (type[S] | None): Optional Pydantic model for structured output
 - `echo` (bool): Log output
+- `attachments` (Sequence[Attachment] | None): Files sent with the prompt, passed to `chat()` or `asend()`. See [Attachments](../guide/attachments.md)
 - `**kwargs`: Template variables
 
 **Returns:** Text string or model instance
@@ -78,7 +80,9 @@ async def create_task_tree(
     response_model: type[S],
     kwargs: dict[str, Any],
     config: ValidationConfig | None = None,
-    echo: bool = False
+    echo: bool = False,
+    *,
+    attachments: Sequence[Attachment] | None = None
 ) -> TreeExecutor[S | V]
 ```
 
@@ -89,6 +93,7 @@ async def create_task_tree(
 - `kwargs` (dict[str, Any]): Template variables
 - `config` (ValidationConfig | None): Validation configuration. Defaults to a fresh `SingleShotValidationConfig()` per call
 - `echo` (bool): Enable logging
+- `attachments` (Sequence[Attachment] | None): Files sent with the task's prompt, again on each retry, and with every validation call
 
 **Returns:** `TreeExecutor` ready to run
 
@@ -120,7 +125,9 @@ async def build_task_node(
     template: str,
     response_model: type[S],
     kwargs: dict[str, Any],
-    config: ValidationConfig | None = None
+    config: ValidationConfig | None = None,
+    *,
+    attachments: Sequence[Attachment] | None = None
 ) -> Node[S]
 ```
 
@@ -131,6 +138,7 @@ async def build_task_node(
 - `response_model` (type[S]): Output model
 - `kwargs` (dict[str, Any]): Template variables
 - `config` (ValidationConfig | None): Validation config. Defaults to a fresh `SingleShotValidationConfig()` per call
+- `attachments` (Sequence[Attachment] | None): Files sent with the task's prompt and with every validation call
 
 **Returns:** `Node[S]` that can be connected to other nodes
 
@@ -187,6 +195,7 @@ def _create_task_node(
     uuid: str | None = None,
     response_model: type[S] | None = None,
     echo: bool = False,
+    attachments: Sequence[Attachment] | None = None,
     **kwargs: Any
 ) -> Node[Any]
 ```

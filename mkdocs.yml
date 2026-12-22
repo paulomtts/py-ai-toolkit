@@ -43,6 +43,7 @@ nav:
   - Getting Started: getting-started.md
   - Guide:
       - Prompts: guide/prompts.md
+      - Attachments: guide/attachments.md
       - Response Models: guide/response-models.md
       - Modes of Interaction: guide/modes.md
       - Workflows: guide/workflows.md
