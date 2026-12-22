@@ -520,6 +520,7 @@ class PyAIToolkit:
         echo: bool = False,
         *,
         hooks: Hooks | None = None,
+        attachments: Sequence[Attachment] | None = None,
     ) -> T:
         """
 
@@ -531,11 +532,20 @@ class PyAIToolkit:
                 fresh SingleShotValidationConfig per call.
             echo: Whether to echo the output.
             hooks: Optional hooks to fire during execution.
+            attachments: Files sent with the task's prompt and with every
+                validation call. Not a key of `kwargs`.
 
         Returns:
             The output of the task.
         """
         from py_ai_toolkit.core.base import BaseWorkflow
+
+        files = _attachment_tuple(attachments)
+        if "attachments" in kwargs:
+            raise TypeError(
+                "run_task's kwargs cannot hold an 'attachments' key; pass files "
+                "through the attachments parameter and rename the template variable."
+            )
 
         workflow = BaseWorkflow(
             ai_toolkit=self,
@@ -549,6 +559,7 @@ class PyAIToolkit:
             kwargs=kwargs,
             config=config,
             echo=echo,
+            attachments=files,
         )
         results = await executor.run()
         return results[0].output

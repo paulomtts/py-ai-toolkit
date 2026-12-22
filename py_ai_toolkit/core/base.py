@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any, TypeVar
 from uuid import uuid4
 
@@ -7,6 +8,7 @@ from pydantic import BaseModel
 from py_ai_toolkit.core.domain.errors import WorkflowError
 from py_ai_toolkit.core.domain.models import BaseIssue
 from py_ai_toolkit.core.domain.schemas import (
+    Attachment,
     KAheadVotingValidationConfig,
     SingleShotValidationConfig,
     ThresholdVotingValidationConfig,
@@ -55,6 +57,7 @@ class BaseWorkflow:
         template: str | None = None,
         response_model: type[S] | None = None,
         echo: bool = False,
+        attachments: Sequence[Attachment] | None = None,
         **kwargs: Any,
     ) -> str | S:
         """
@@ -64,13 +67,15 @@ class BaseWorkflow:
             template (str | None): A path to a prompt template file or a prompt string
             response_model (Type[S] | None): A response model to return the response as
             echo (bool): Whether to echo the output
+            attachments (Sequence[Attachment] | None): Files sent with the prompt
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
             Union[str, S]: The response from the LLM
         """
-        base_kwargs = dict[str, str | None](
+        base_kwargs = dict[str, Any](
             template=template,
+            attachments=attachments,
             **kwargs,
         )
 
@@ -91,6 +96,7 @@ class BaseWorkflow:
         uuid: str | None = None,
         response_model: type[S] | None = None,
         echo: bool = False,
+        attachments: Sequence[Attachment] | None = None,
         **kwargs: Any,
     ) -> Node[Any]:
         """
@@ -101,6 +107,7 @@ class BaseWorkflow:
             uuid (str | None): The UUID of the task node. Defaults to a <random UUID>_task_node.
             response_model (Type[S] | None): The response model to return the response as
             echo (bool): Whether to echo the output
+            attachments (Sequence[Attachment] | None): Files sent with the task's prompt
             **kwargs: Additional arguments to pass to the task node.
 
         Returns:
@@ -113,6 +120,7 @@ class BaseWorkflow:
                 template=template,
                 response_model=response_model,
                 echo=echo,
+                attachments=attachments,
                 **kwargs,
             ),
         )
@@ -200,13 +208,21 @@ class BaseWorkflow:
             Node[V]: The issue node
         """
         IssueModel = self.ai_toolkit.inject_types(BaseIssue, [], issue)
+        # The issue is judged against the task's input, files included, but a file
+        # is sent as an attachment and never rendered into the prompt as text.
+        task_input = {
+            key: value
+            for key, value in task_node.kwargs.items()
+            if key != "attachments"
+        }
         issue_node = Node[IssueModel](
             uuid=issue,
             coroutine=self.task,
             kwargs={
                 "response_model": IssueModel,
-                "input": task_node.kwargs,
+                "input": task_input,
                 "output": task_node.output,
+                "attachments": task_node.kwargs.get("attachments"),
                 "template": """
                     # Goal
                     Evaluate the output with regards to the issue. Rules:
@@ -349,6 +365,8 @@ class BaseWorkflow:
         kwargs: dict[str, Any],
         config: ValidationConfig | None = None,
         echo: bool = False,
+        *,
+        attachments: Sequence[Attachment] | None = None,
     ) -> TreeExecutor[S | V]:
         """
         Creates a task executor.
@@ -360,6 +378,8 @@ class BaseWorkflow:
             config (ValidationConfig | None): Configuration for the validation.
                 Defaults to a fresh SingleShotValidationConfig per call.
             echo (bool): Whether to echo the output
+            attachments (Sequence[Attachment] | None): Files sent with the task's
+                prompt and with every validation call
 
         Returns:
             TreeExecutor[S | V]: The task executor
@@ -370,6 +390,7 @@ class BaseWorkflow:
             template=template,
             response_model=response_model,
             echo=echo,
+            attachments=attachments,
             **kwargs,
         )
         if config.issues:
@@ -407,6 +428,8 @@ class BaseWorkflow:
         response_model: type[S],
         kwargs: dict[str, Any],
         config: ValidationConfig | None = None,
+        *,
+        attachments: Sequence[Attachment] | None = None,
     ) -> Node[S]:
         """
         Convenience method for creating a node that contains a subtree that runs a task and validates the output.
@@ -416,6 +439,7 @@ class BaseWorkflow:
             response_model=response_model,
             kwargs=kwargs,
             config=config,
+            attachments=attachments,
         )
         return Node[S](
             uuid=uuid,
