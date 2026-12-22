@@ -1,6 +1,6 @@
 import json
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
 import anthropic
@@ -12,7 +12,12 @@ from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
 
 from py_ai_toolkit.core.domain.errors import LLMAdapterError
-from py_ai_toolkit.core.domain.schemas import CompletionResponse, EmbeddingResponse, S
+from py_ai_toolkit.core.domain.schemas import (
+    Attachment,
+    CompletionResponse,
+    EmbeddingResponse,
+    S,
+)
 from py_ai_toolkit.core.ports import LLMPort
 
 DEFAULT_MAX_TOKENS = 16000
@@ -139,6 +144,11 @@ def _chunk(
     )
 
 
+def _not_yet(attachments: Sequence[Attachment] | None) -> None:
+    if attachments:
+        raise LLMAdapterError("attachments are not implemented for this provider yet")
+
+
 class AnthropicAdapter(LLMPort):
     """
     Anthropic implementation of the LLM port.
@@ -197,10 +207,15 @@ class AnthropicAdapter(LLMPort):
     async def embed_batch(self, texts: list[str]) -> list[EmbeddingResponse]:
         return [await self.embed(text) for text in texts]
 
-    async def chat(self, messages: list[dict[str, str]]) -> CompletionResponse:
+    async def chat(
+        self,
+        messages: list[dict[str, str]],
+        attachments: Sequence[Attachment] | None = None,
+    ) -> CompletionResponse:
         """
         Sends a message to the model and returns its text response.
         """
+        _not_yet(attachments)
         message = await self.anthropic_client.messages.create(
             **self._request_kwargs(messages)
         )
@@ -211,11 +226,14 @@ class AnthropicAdapter(LLMPort):
         return CompletionResponse(completion=completion, content=content)
 
     async def stream(
-        self, messages: list[dict[str, str]]
+        self,
+        messages: list[dict[str, str]],
+        attachments: Sequence[Attachment] | None = None,
     ) -> AsyncGenerator[CompletionResponse, None]:
         """
         Streams text outputs from the model, then one empty chunk carrying the usage.
         """
+        _not_yet(attachments)
         events = await self.anthropic_client.messages.create(
             **self._request_kwargs(messages), stream=True
         )
@@ -253,10 +271,12 @@ class AnthropicAdapter(LLMPort):
         self,
         messages: list[dict[str, str]],
         response_model: type[S],
+        attachments: Sequence[Attachment] | None = None,
     ) -> CompletionResponse[S]:
         """
         Sends a message to the model and returns an instance of the response model.
         """
+        _not_yet(attachments)
         kwargs = self._request_kwargs(messages, instruction=_TOOL_INSTRUCTION)
         instance, message = await self.client.create_with_completion(
             response_model=response_model,

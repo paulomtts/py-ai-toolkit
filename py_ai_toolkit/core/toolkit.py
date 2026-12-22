@@ -1,7 +1,7 @@
 import os
 import random
 import time
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
@@ -14,6 +14,7 @@ from py_ai_toolkit.core.domain.classifier import (
 )
 from py_ai_toolkit.core.domain.errors import ClassifierAdapterError, WorkflowError
 from py_ai_toolkit.core.domain.schemas import (
+    Attachment,
     CompletionResponse,
     EmbeddingResponse,
     LLMConfig,
@@ -40,6 +41,36 @@ from py_ai_toolkit.factories import (
 )
 
 T = TypeVar("T", bound=BaseModel)
+
+
+def _attachment_tuple(attachments: Any) -> tuple[Attachment, ...]:
+    """
+    Checks the `attachments` parameter and returns it as a tuple.
+
+    Raises:
+        TypeError: When the value is not a sequence of Attachment.
+    """
+    if attachments is None:
+        return ()
+    if (
+        isinstance(attachments, (str, bytes, bytearray))
+        or not isinstance(attachments, Sequence)
+        or not all(isinstance(item, Attachment) for item in attachments)
+    ):
+        raise TypeError(
+            "attachments must be a sequence of py_ai_toolkit.Attachment, got "
+            f"{type(attachments).__name__}; a template variable can no longer be "
+            "named 'attachments'."
+        )
+    return tuple(attachments)
+
+
+def _attachment_kwargs(attachments: tuple[Attachment, ...]) -> dict[str, Any]:
+    """
+    The port is sent `attachments=` only when there is at least one, so a port
+    written before the parameter existed keeps working for every other call.
+    """
+    return {"attachments": attachments} if attachments else {}
 
 
 class PyAIToolkit:
@@ -314,6 +345,7 @@ class PyAIToolkit:
         template: str | None = None,
         *,
         hooks: Hooks | None = None,
+        attachments: Sequence[Attachment] | None = None,
         **kwargs: Any,
     ) -> CompletionResponse:
         """
@@ -322,11 +354,14 @@ class PyAIToolkit:
         Args:
             path (str): The path to the prompt template file
             hooks (Hooks | None): Optional hooks to fire before/after LLM call
+            attachments (Sequence[Attachment] | None): Files sent with the prompt;
+                never passed to the prompt formatter
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
             CompletionResponse: The response from the LLM with text content
         """
+        files = _attachment_tuple(attachments)
         messages = await self._prepare_messages(template, hooks=hooks, **kwargs)
 
         if hooks:
@@ -336,11 +371,14 @@ class PyAIToolkit:
                     messages=messages,
                     model=self.llm_client._model,
                     response_model=None,
+                    attachments=files,
                 ),
             )
 
         start = time.perf_counter()
-        response = await self.llm_client.chat(messages=messages)
+        response = await self.llm_client.chat(
+            messages=messages, **_attachment_kwargs(files)
+        )
         elapsed_ms = (time.perf_counter() - start) * 1000
 
         if hooks:
@@ -360,6 +398,7 @@ class PyAIToolkit:
         template: str | None = None,
         *,
         hooks: Hooks | None = None,
+        attachments: Sequence[Attachment] | None = None,
         **kwargs: Any,
     ) -> AsyncGenerator[CompletionResponse, None]:
         """
@@ -368,11 +407,14 @@ class PyAIToolkit:
         Args:
             path (str): The path to the prompt template file
             hooks (Hooks | None): Optional hooks to fire before/after LLM call
+            attachments (Sequence[Attachment] | None): Files sent with the prompt;
+                never passed to the prompt formatter
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
             AsyncGenerator[CompletionResponse, None]: Stream of responses from the LLM
         """
+        files = _attachment_tuple(attachments)
         messages = await self._prepare_messages(template, hooks=hooks, **kwargs)
 
         if hooks:
@@ -382,12 +424,15 @@ class PyAIToolkit:
                     messages=messages,
                     model=self.llm_client._model,
                     response_model=None,
+                    attachments=files,
                 ),
             )
 
         last_response = None
         start = time.perf_counter()
-        async for response in self.llm_client.stream(messages=messages):
+        async for response in self.llm_client.stream(
+            messages=messages, **_attachment_kwargs(files)
+        ):
             last_response = response
             yield response
 
@@ -408,6 +453,7 @@ class PyAIToolkit:
         template: str | None = None,
         *,
         hooks: Hooks | None = None,
+        attachments: Sequence[Attachment] | None = None,
         **kwargs: Any,
     ) -> CompletionResponse[T]:
         """
@@ -417,11 +463,14 @@ class PyAIToolkit:
             response_model (Type[T]): The model to return the response as
             path (str): Path to the prompt template file
             hooks (Hooks | None): Optional hooks to fire before/after LLM call
+            attachments (Sequence[Attachment] | None): Files sent with the prompt;
+                never passed to the prompt formatter
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
             CompletionResponse[T]: The response from the LLM with structured content
         """
+        files = _attachment_tuple(attachments)
         client = self.llm_client
         if self.alternative_llm_clients:
             client = random.choice(self.alternative_llm_clients)
@@ -434,6 +483,7 @@ class PyAIToolkit:
                     messages=messages,
                     model=client._model,
                     response_model=response_model,
+                    attachments=files,
                 ),
             )
 
@@ -441,6 +491,7 @@ class PyAIToolkit:
         response = await client.asend(
             messages=messages,
             response_model=response_model,
+            **_attachment_kwargs(files),
         )
         elapsed_ms = (time.perf_counter() - start) * 1000
 

@@ -10,6 +10,7 @@ from py_ai_toolkit.core.domain.classifier import (
     Question,
 )
 from py_ai_toolkit.core.domain.schemas import (
+    Attachment,
     CompletionResponse,
     EmbeddingUsage,
     ValidationConfig,
@@ -32,6 +33,7 @@ class BeforeLLMCallContext:
     messages: list[dict[str, str]]
     model: str
     response_model: type | None
+    attachments: tuple[Attachment, ...] = ()
 
 
 @dataclass(frozen=True)
