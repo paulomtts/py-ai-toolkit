@@ -46,6 +46,7 @@ toolkit = PyAIToolkit(main_model_config=LLMConfig(model="gpt-4o", api_key="...")
 ```python
 from py_ai_toolkit import (
     PyAIToolkit,  # Main class
+    Attachment,  # A file (PDF or image) sent with a prompt
     LLMConfig,  # Configuration model
     CompletionResponse,  # Response wrapper
     BaseWorkflow,  # Base class for custom workflows
@@ -98,6 +99,7 @@ print(response.content)  # str
 
 - `template`: inline string or path to a `.md` file
 - `**kwargs`: Jinja2 template variables
+- `hooks=`, `attachments=`: keyword-only; see "Attachments" below
 - Returns `CompletionResponse` where `.content` is `str`
 
 ---
@@ -136,6 +138,26 @@ async for chunk in toolkit.stream(
 ):
     print(chunk.content, end="", flush=True)
 ```
+
+---
+
+#### Attachments — send a PDF or an image with the prompt
+
+```python
+from py_ai_toolkit import Attachment
+
+response = await toolkit.asend(
+    response_model=Invoice,
+    template="Extract the invoice from the attached PDF.",
+    attachments=[Attachment(data=pdf_bytes, media_type="application/pdf")],
+)
+```
+
+- `chat()`, `stream()`, `asend()` and `run_task()` take keyword-only `attachments: Sequence[Attachment] | None = None`
+- `Attachment(data: bytes, media_type: str, name: str | None = None)`; media types: `application/pdf`, `image/jpeg`, `image/png`, `image/gif`, `image/webp` (others raise `LLMAdapterError` before any request)
+- Works on both providers (Anthropic `document`/`image` blocks; OpenAI-compatible `file`/`image_url` parts). An OpenAI-compatible endpoint that answers 400/422 to a call with attachments raises `LLMAdapterError` ("the endpoint refused a request with attachments ...")
+- Not a template variable: it never reaches the formatter, and `ctx.messages` in hooks stays text-only; `BeforeLLMCallContext.attachments` holds the files
+- In `run_task()`, the task call, each retry and every validation call receive the files
 
 ---
 
@@ -181,6 +203,7 @@ print(result.quantity)
 ```
 
 - `kwargs` is a `dict`, not `**kwargs`
+- Files go in `attachments=[Attachment(...)]`, never in `kwargs`
 - Returns the `response_model` instance directly (not a `CompletionResponse`)
 - Validation issues are each checked independently by an LLM-based validator
 
@@ -259,6 +282,13 @@ result: Purchase = await workflow.task(
     template="...",
     response_model=Purchase,
     **kwargs,
+)
+
+# With files: task(), create_task_tree() and build_task_node() all take attachments=
+result: Purchase = await workflow.task(
+    template="...",
+    response_model=Purchase,
+    attachments=[Attachment(data=pdf_bytes, media_type="application/pdf")],
 )
 ```
 
@@ -358,3 +388,4 @@ result = await workflow.run("I want 5 apples")
 - **`run_task` return**: returns the model instance directly, not a `CompletionResponse`
 - **`asend` return**: returns `CompletionResponse[T]`; access the model via `.content`
 - **`count` must be odd** in all validation configs
+- **`attachments` is not a template variable**: it is the parameter for files; a template variable with that name raises `TypeError`, and so does an `attachments` key in `run_task`'s `kwargs`

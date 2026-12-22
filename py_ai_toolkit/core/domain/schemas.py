@@ -2,7 +2,7 @@ import os
 from typing import Generic, Literal, TypeVar
 
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 S = TypeVar("S", bound=BaseModel)
 
@@ -41,6 +41,44 @@ class CompletionResponse(BaseModel, Generic[S]):
         if isinstance(self.content, (str, list)):
             raise ValueError("Content is not structured.")  # noqa: TRY004  public API raises ValueError; callers may catch it
         return self.content
+
+
+SUPPORTED_ATTACHMENT_MEDIA_TYPES = (
+    "application/pdf",
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+)
+
+
+class Attachment(BaseModel):
+    """A file sent with a prompt: its bytes and its media type."""
+
+    model_config = ConfigDict(frozen=True)
+
+    data: bytes
+    media_type: str
+    name: str | None = None
+
+    @field_validator("data")
+    def validate_data(cls, v: bytes) -> bytes:
+        """
+        Refuses an empty file.
+        """
+        if not v:
+            raise ValueError("data must not be empty.")
+        return v
+
+    @field_validator("media_type")
+    def validate_media_type(cls, v: str) -> str:
+        """
+        Lower-cases the media type and refuses a blank one.
+        """
+        media_type = v.strip().lower()
+        if not media_type:
+            raise ValueError("media_type must not be blank.")
+        return media_type
 
 
 class EmbeddingUsage(BaseModel):

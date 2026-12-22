@@ -1,6 +1,7 @@
+import base64
 import json
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any
 
 import anthropic
@@ -12,7 +13,13 @@ from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
 
 from py_ai_toolkit.core.domain.errors import LLMAdapterError
-from py_ai_toolkit.core.domain.schemas import CompletionResponse, EmbeddingResponse, S
+from py_ai_toolkit.core.domain.schemas import (
+    SUPPORTED_ATTACHMENT_MEDIA_TYPES,
+    Attachment,
+    CompletionResponse,
+    EmbeddingResponse,
+    S,
+)
 from py_ai_toolkit.core.ports import LLMPort
 
 DEFAULT_MAX_TOKENS = 16000
@@ -74,6 +81,55 @@ def split_system(
     if not turns and system is not None:
         return None, [{"role": "user", "content": system}]
     return system, turns
+
+
+def to_content_block(attachment: Attachment) -> dict[str, Any]:
+    """
+    Turns an attachment into an Anthropic content block: a PDF into a `document`
+    block, an image into an `image` block, both with base64 data.
+
+    Raises:
+        LLMAdapterError: When Anthropic cannot take the attachment's media type.
+    """
+    if attachment.media_type not in SUPPORTED_ATTACHMENT_MEDIA_TYPES:
+        raise LLMAdapterError(
+            f"attachment media type {attachment.media_type!r} is not supported by "
+            f"the anthropic provider; use one of {list(SUPPORTED_ATTACHMENT_MEDIA_TYPES)}."
+        )
+    source = {
+        "type": "base64",
+        "media_type": attachment.media_type,
+        "data": base64.b64encode(attachment.data).decode("ascii"),
+    }
+    if attachment.media_type == "application/pdf":
+        block: dict[str, Any] = {"type": "document", "source": source}
+        if attachment.name:
+            block["title"] = attachment.name
+        return block
+    return {"type": "image", "source": source}
+
+
+def with_attachments(
+    turns: list[dict[str, Any]], attachments: Sequence[Attachment]
+) -> list[dict[str, Any]]:
+    """
+    Puts the attachments' blocks at the start of the first user turn, in the order
+    given, followed by that turn's own content; a string content becomes one text
+    block. Returns a new list; the turns given are not changed.
+    """
+    if not attachments:
+        return turns
+    blocks = [to_content_block(attachment) for attachment in attachments]
+    result = list(turns)
+    for index, turn in enumerate(result):
+        if turn.get("role") != "user":
+            continue
+        content = turn["content"]
+        if isinstance(content, str):
+            content = [{"type": "text", "text": content}]
+        result[index] = {**turn, "content": [*blocks, *content]}
+        return result
+    return [{"role": "user", "content": blocks}, *result]
 
 
 def _usage(usage: Any) -> CompletionUsage | None:
@@ -172,9 +228,13 @@ class AnthropicAdapter(LLMPort):
         )
 
     def _request_kwargs(
-        self, messages: list[dict[str, Any]], instruction: str | None = None
+        self,
+        messages: list[dict[str, Any]],
+        instruction: str | None = None,
+        attachments: Sequence[Attachment] = (),
     ) -> dict[str, Any]:
         system, turns = split_system(messages)
+        turns = with_attachments(turns, attachments)
         if instruction is not None:
             system = f"{system}\n\n{instruction}" if system else instruction
         kwargs: dict[str, Any] = {
@@ -197,12 +257,16 @@ class AnthropicAdapter(LLMPort):
     async def embed_batch(self, texts: list[str]) -> list[EmbeddingResponse]:
         return [await self.embed(text) for text in texts]
 
-    async def chat(self, messages: list[dict[str, str]]) -> CompletionResponse:
+    async def chat(
+        self,
+        messages: list[dict[str, str]],
+        attachments: Sequence[Attachment] | None = None,
+    ) -> CompletionResponse:
         """
         Sends a message to the model and returns its text response.
         """
         message = await self.anthropic_client.messages.create(
-            **self._request_kwargs(messages)
+            **self._request_kwargs(messages, attachments=attachments or ())
         )
         completion = to_chat_completion(message)
         content = completion.choices[0].message.content
@@ -211,13 +275,16 @@ class AnthropicAdapter(LLMPort):
         return CompletionResponse(completion=completion, content=content)
 
     async def stream(
-        self, messages: list[dict[str, str]]
+        self,
+        messages: list[dict[str, str]],
+        attachments: Sequence[Attachment] | None = None,
     ) -> AsyncGenerator[CompletionResponse, None]:
         """
         Streams text outputs from the model, then one empty chunk carrying the usage.
         """
         events = await self.anthropic_client.messages.create(
-            **self._request_kwargs(messages), stream=True
+            **self._request_kwargs(messages, attachments=attachments or ()),
+            stream=True,
         )
         message_id, model = "", self._model
         usage: Any = None
@@ -253,11 +320,16 @@ class AnthropicAdapter(LLMPort):
         self,
         messages: list[dict[str, str]],
         response_model: type[S],
+        attachments: Sequence[Attachment] | None = None,
     ) -> CompletionResponse[S]:
         """
         Sends a message to the model and returns an instance of the response model.
         """
-        kwargs = self._request_kwargs(messages, instruction=_TOOL_INSTRUCTION)
+        kwargs = self._request_kwargs(
+            messages,
+            instruction=_TOOL_INSTRUCTION,
+            attachments=attachments or (),
+        )
         instance, message = await self.client.create_with_completion(
             response_model=response_model,
             tool_choice=_TOOL_CHOICE,

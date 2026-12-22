@@ -1,4 +1,4 @@
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 
 from grafo import Chunk, Node, TreeExecutor
 
@@ -18,12 +18,18 @@ from .core.domain.classifier import (
 )
 from .core.domain.errors import ClassifierAdapterError, WorkflowError
 from .core.domain.models import BaseIssue
-from .core.domain.schemas import CompletionResponse, EmbeddingResponse, LLMConfig
+from .core.domain.schemas import (
+    Attachment,
+    CompletionResponse,
+    EmbeddingResponse,
+    LLMConfig,
+)
 from .core.hooks import Hooks
 from .core.toolkit import PyAIToolkit
 
 __all__ = [
     "Answer",
+    "Attachment",
     "BaseIssue",
     "BaseWorkflow",
     "ChoiceAnswer",
