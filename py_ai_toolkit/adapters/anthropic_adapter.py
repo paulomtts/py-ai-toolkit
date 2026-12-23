@@ -12,7 +12,7 @@ from openai.types.chat.chat_completion_chunk import Choice as ChunkChoice
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
 
-from py_ai_toolkit.core.domain.errors import LLMAdapterError
+from py_ai_toolkit.core.domain.errors import LLMAdapterError, LLMRefusalError
 from py_ai_toolkit.core.domain.schemas import (
     SUPPORTED_ATTACHMENT_MEDIA_TYPES,
     Attachment,
@@ -281,6 +281,8 @@ class AnthropicAdapter(LLMPort):
     ) -> AsyncGenerator[CompletionResponse, None]:
         """
         Streams text outputs from the model, then one empty chunk carrying the usage.
+
+        Raises LLMRefusalError after the usage chunk when the model stops with a refusal.
         """
         events = await self.anthropic_client.messages.create(
             **self._request_kwargs(messages, attachments=attachments or ()),
@@ -288,6 +290,7 @@ class AnthropicAdapter(LLMPort):
         )
         message_id, model = "", self._model
         usage: Any = None
+        stop_reason: str | None = None
         async for event in events:
             if event.type == "message_start":
                 message_id, model = event.message.id, event.message.model
@@ -300,7 +303,10 @@ class AnthropicAdapter(LLMPort):
                         completion=_chunk(message_id, model, text=event.delta.text),
                         content=event.delta.text,
                     )
-            elif event.type == "message_delta" and usage is not None:
+            elif event.type == "message_delta":
+                stop_reason = getattr(event.delta, "stop_reason", None) or stop_reason
+                if usage is None:
+                    continue
                 for field in (
                     "output_tokens",
                     "input_tokens",
@@ -314,6 +320,10 @@ class AnthropicAdapter(LLMPort):
             yield CompletionResponse(
                 completion=_chunk(message_id, model, usage=_usage(usage)),
                 content="",
+            )
+        if stop_reason == "refusal":
+            raise LLMRefusalError(
+                f"The model '{model}' refused to answer (stop_reason=refusal)."
             )
 
     async def asend(
