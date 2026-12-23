@@ -64,6 +64,8 @@ async for chunk in ait.stream(
 - Reducing perceived latency
 - Processing long-form content incrementally
 
+**Refusals:** on Anthropic, when the model stops with `stop_reason: "refusal"`, `stream()` yields the text and the usage chunk it received, then raises `LLMRefusalError` (from `py_ai_toolkit.core.domain.errors`). Its `code` is `"content_filter"`, the code an OpenAI-compatible endpoint sets on the error event of a refused stream, so one check on `code` covers both providers.
+
 ## run_task() - Validated Execution
 
 Use `run_task()` for high-reliability structured outputs with validation:

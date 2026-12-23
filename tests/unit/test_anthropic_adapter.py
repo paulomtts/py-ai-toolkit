@@ -17,7 +17,7 @@ from py_ai_toolkit.adapters.anthropic_adapter import (
     split_system,
 )
 from py_ai_toolkit.adapters.instructor_adapter import InstructorAdapter
-from py_ai_toolkit.core.domain.errors import LLMAdapterError
+from py_ai_toolkit.core.domain.errors import LLMAdapterError, LLMRefusalError
 from py_ai_toolkit.core.domain.schemas import LLMConfig
 from py_ai_toolkit.core.toolkit import PyAIToolkit
 
@@ -303,6 +303,58 @@ def test_stream_yields_text_chunks_then_one_usage_chunk():
         final.usage.completion_tokens,
         final.usage.total_tokens,
     ) == (9, 4, 13)
+
+
+def _refusal_events(text):
+    events = [
+        {
+            "type": "message_start",
+            "message": _message(
+                [], stop_reason=None, usage={"input_tokens": 9, "output_tokens": 1}
+            ),
+        },
+    ]
+    if text:
+        events += [
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "text_delta", "text": text},
+            },
+            {"type": "content_block_stop", "index": 0},
+        ]
+    events += [
+        {
+            "type": "message_delta",
+            "delta": {"stop_reason": "refusal", "stop_sequence": None},
+            "usage": {"output_tokens": 3},
+        },
+        {"type": "message_stop"},
+    ]
+    return events
+
+
+@pytest.mark.parametrize("text", ["", "Par"])
+def test_a_stream_that_ends_in_refusal_yields_its_usage_then_raises(text):
+    adapter, _ = _adapter(lambda body: _sse(_refusal_events(text)))
+    chunks = []
+
+    async def collect():
+        async for chunk in adapter.stream(SYSTEM_ONLY):
+            chunks.append(chunk)
+
+    with pytest.raises(LLMRefusalError) as raised:
+        asyncio.run(collect())
+
+    assert isinstance(raised.value, LLMAdapterError)
+    assert raised.value.code == "content_filter"
+    assert [c.content for c in chunks] == ([text] if text else []) + [""]
+    assert chunks[-1].completion.usage.completion_tokens == 3
 
 
 def test_reasoning_effort_maps_to_output_config_effort():
