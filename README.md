@@ -139,6 +139,28 @@ travel beside the rendered prompt, never inside it, and in `run_task` they are s
 the task and with every validation call. `attachments` is not a template variable: since
 0.11.0 a variable of that name raises `TypeError`. See the Attachments guide in the docs.
 
+### Structured answers, streamed:
+```python
+async for response in toolkit.stream_structured(
+    Report, template="Write a report about {{ topic }}", topic="tides"
+):
+    print(response.partial)  # the data written so far; None on the last response
+report = response.content  # the last one is validated and carries the usage
+```
+
+### Prompt caching:
+```python
+response = await toolkit.asend(
+    Answer,
+    template="Question: {{ question }}",
+    question=question,
+    cached_prefix=house_rules,  # fixed text, the same in every call
+)
+```
+Anthropic caches only what is marked, so the text is sent first with its cache mark;
+OpenAI caches a repeated start by itself, so it is just sent first. A file is marked with
+`Attachment(..., cache=True)`. See the Prompt Caching guide in the docs.
+
 ### Using run_task with validation:
 ```python
 from py_ai_toolkit import PyAIToolkit, LLMConfig

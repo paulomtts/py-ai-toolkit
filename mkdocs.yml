@@ -44,6 +44,7 @@ nav:
   - Guide:
       - Prompts: guide/prompts.md
       - Attachments: guide/attachments.md
+      - Prompt Caching: guide/caching.md
       - Response Models: guide/response-models.md
       - Modes of Interaction: guide/modes.md
       - Workflows: guide/workflows.md

@@ -1,13 +1,13 @@
 import base64
 from collections.abc import AsyncGenerator, Iterator, Sequence
 from contextlib import contextmanager
-from http import HTTPStatus
 from typing import Any
 
 import instructor
 from openai import AsyncOpenAI, BadRequestError, UnprocessableEntityError
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
+from py_ai_toolkit.adapters.structured_stream import final_model, partial_data
 from py_ai_toolkit.core.domain.errors import LLMAdapterError
 from py_ai_toolkit.core.domain.schemas import (
     SUPPORTED_ATTACHMENT_MEDIA_TYPES,
@@ -77,6 +77,28 @@ def with_attachments(
     return result
 
 
+def with_cached_prefix(
+    messages: list[dict[str, Any]], cached_prefix: str | None
+) -> list[dict[str, Any]]:
+    """
+    Returns the messages with the cached prefix at the very start: in front of the first
+    system message's text, or as a system message of its own when there is none.
+
+    OpenAI caches the start of a prompt by itself when calls repeat it, so the text needs
+    a fixed place and no mark. It shares the system message because some compatible
+    endpoints take only one.
+    """
+    if cached_prefix is None:
+        return messages
+    if messages and messages[0].get("role") == "system":
+        first = messages[0]
+        return [
+            {**first, "content": f"{cached_prefix}\n\n{first['content']}"},
+            *messages[1:],
+        ]
+    return [{"role": "system", "content": cached_prefix}, *messages]
+
+
 _REFUSALS = (BadRequestError, UnprocessableEntityError)
 _CAUSE_DEPTH = 5
 
@@ -135,9 +157,20 @@ class InstructorAdapter(LLMPort):
             "client": self.openai_client,
             "mode": instructor.Mode.JSON,
         }
+        self._reasoning_effort = reasoning_effort
         if reasoning_effort:
             instructor_kwargs["reasoning_effort"] = reasoning_effort
         self.client = instructor.from_openai(**instructor_kwargs)
+
+    def _messages(
+        self,
+        messages: list[dict[str, Any]],
+        attachments: Sequence[Attachment] | None,
+        cached_prefix: str | None,
+    ) -> list[dict[str, Any]]:
+        return with_attachments(
+            with_cached_prefix(messages, cached_prefix), attachments or ()
+        )
 
     @contextmanager
     def _refusals(self, attachments: Sequence[Attachment] | None) -> Iterator[None]:
@@ -198,6 +231,7 @@ class InstructorAdapter(LLMPort):
         self,
         messages: list[dict[str, str]],
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> CompletionResponse:
         """
         Sends a message to the LLM and returns a structured response.
@@ -205,6 +239,7 @@ class InstructorAdapter(LLMPort):
         Args:
             messages (list[dict[str, str]]): The messages to generate a response to
             attachments (Sequence[Attachment] | None): Files sent with the messages
+            cached_prefix (str | None): Fixed text sent before the messages
 
         Returns:
             str: The response from the LLM
@@ -212,15 +247,12 @@ class InstructorAdapter(LLMPort):
         with self._refusals(attachments):
             output: ChatCompletion = await self.openai_client.chat.completions.create(
                 model=self._model,
-                messages=with_attachments(messages, attachments or ()),  # type: ignore
+                messages=self._messages(messages, attachments, cached_prefix),  # type: ignore
                 stream=False,
             )
         response = output.choices[0].message.content
         if not response:
-            raise LLMAdapterError(
-                status_code=HTTPStatus.SERVICE_UNAVAILABLE.value,
-                message="No response from the model",
-            )
+            raise LLMAdapterError("No response from the model")
         return CompletionResponse(
             completion=output,
             content=response,
@@ -230,6 +262,7 @@ class InstructorAdapter(LLMPort):
         self,
         messages: list[dict[str, str]],
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> AsyncGenerator[CompletionResponse, None]:
         """
         Streams text outputs from the model.
@@ -237,6 +270,7 @@ class InstructorAdapter(LLMPort):
         Args:
             messages (list[dict[str, str]]): The messages to generate a response to
             attachments (Sequence[Attachment] | None): Files sent with the messages
+            cached_prefix (str | None): Fixed text sent before the messages
 
         Returns:
             AsyncGenerator[str, None]: The response from the LLM
@@ -246,7 +280,7 @@ class InstructorAdapter(LLMPort):
                 ChatCompletionChunk, None
             ] = await self.openai_client.chat.completions.create(
                 model=self._model,
-                messages=with_attachments(messages, attachments or ()),  # type: ignore
+                messages=self._messages(messages, attachments, cached_prefix),  # type: ignore
                 stream=True,
                 stream_options={"include_usage": True},
             )
@@ -271,6 +305,7 @@ class InstructorAdapter(LLMPort):
         messages: list[dict[str, str]],
         response_model: type[S],
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> CompletionResponse[S]:
         """
         Sends a message to the LLM asynchronously and returns a structured response.
@@ -279,6 +314,7 @@ class InstructorAdapter(LLMPort):
             messages (list[dict[str, str]]): The messages to generate a response to
             response_model (Type[T]): The model to return the response as
             attachments (Sequence[Attachment] | None): Files sent with the messages
+            cached_prefix (str | None): Fixed text sent before the messages
 
         Returns:
             CompletionResponse[T]: The response from the LLM
@@ -290,14 +326,80 @@ class InstructorAdapter(LLMPort):
             ) = await self.client.chat.completions.create_with_completion(
                 response_model=response_model,
                 model=self._model,
-                messages=with_attachments(messages, attachments or ()),  # type: ignore
+                messages=self._messages(messages, attachments, cached_prefix),  # type: ignore
             )
         if not instance:
-            raise LLMAdapterError(
-                status_code=HTTPStatus.SERVICE_UNAVAILABLE.value,
-                message="No response content from the model",
-            )
+            raise LLMAdapterError("No response content from the model")
         return CompletionResponse(
             completion=completion,
             content=instance,
+        )
+
+    async def stream_structured(
+        self,
+        messages: list[dict[str, str]],
+        response_model: type[S],
+        attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
+    ) -> AsyncGenerator[CompletionResponse[S], None]:
+        """
+        Streams the answer's data as the LLM writes it, then the validated response model
+        with the usage.
+
+        Args:
+            messages (list[dict[str, str]]): The messages to generate a response to
+            response_model (Type[T]): The model to return the response as
+            attachments (Sequence[Attachment] | None): Files sent with the messages
+            cached_prefix (str | None): Fixed text sent before the messages
+
+        Returns:
+            AsyncGenerator[CompletionResponse[T], None]: The partial and final responses
+        """
+        from instructor.v2 import mode_registry  # only this method needs it
+
+        handlers = mode_registry.get_handlers(
+            instructor.Provider.OPENAI, instructor.Mode.JSON
+        )
+        request: dict[str, Any] = {
+            "model": self._model,
+            "messages": self._messages(messages, attachments, cached_prefix),
+        }
+        if self._reasoning_effort:
+            request["reasoning_effort"] = self._reasoning_effort
+        _, kwargs = handlers.request_handler(response_model, request)
+
+        last_chunk: ChatCompletionChunk | None = None
+        finish_reason: str | None = None
+        written: list[str] = []
+
+        async def seen(output: Any) -> AsyncGenerator[ChatCompletionChunk, None]:
+            nonlocal last_chunk, finish_reason
+            async for chunk in output:
+                last_chunk = chunk
+                if chunk.choices:
+                    finish_reason = chunk.choices[0].finish_reason or finish_reason
+                yield chunk
+
+        with self._refusals(attachments):
+            output = await self.openai_client.chat.completions.create(
+                **kwargs, stream=True, stream_options={"include_usage": True}
+            )
+            try:
+                json_chunks = handlers.stream_extractor_async(seen(output))
+                async for data in partial_data(json_chunks, written):
+                    yield CompletionResponse(
+                        completion=last_chunk, content="", partial=data
+                    )
+            finally:
+                await output.close()
+        if last_chunk is None:
+            raise LLMAdapterError("No response content from the model")
+        yield CompletionResponse(
+            completion=last_chunk,
+            content=final_model(
+                written,
+                response_model,
+                model=self._model,
+                finish_reason=finish_reason,
+            ),
         )

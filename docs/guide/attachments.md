@@ -15,6 +15,7 @@ pdf = Attachment(data=pdf_bytes, media_type="application/pdf", name="invoice.pdf
 | `data` | `bytes` | The file's bytes. Must not be empty. |
 | `media_type` | `str` | The file's IANA media type, lower-cased for you. Must not be blank. |
 | `name` | `str \| None` | An optional label. Anthropic shows it as the document's `title`; the OpenAI-compatible provider sends it as the file's `filename`. |
+| `cache` | `bool` | Offers the file to the provider's prompt cache (default `False`). See [Prompt Caching](caching.md). |
 
 `Attachment` is frozen and says nothing about any provider: each adapter turns it into its provider's own content part.
 
@@ -32,7 +33,7 @@ Any other media type raises `LLMAdapterError`, naming the media type and the pro
 
 ## The `attachments` Parameter
 
-`chat()`, `stream()`, `asend()` and `run_task()` take a keyword-only `attachments` parameter, a sequence of `Attachment`:
+`chat()`, `stream()`, `asend()`, `stream_structured()` and `run_task()` take a keyword-only `attachments` parameter, a sequence of `Attachment`:
 
 ```python
 attachments: Sequence[Attachment] | None = None

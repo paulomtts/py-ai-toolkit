@@ -12,6 +12,7 @@ from openai.types.chat.chat_completion_chunk import Choice as ChunkChoice
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
 
+from py_ai_toolkit.adapters.structured_stream import final_model, partial_data
 from py_ai_toolkit.core.domain.errors import LLMAdapterError, LLMRefusalError
 from py_ai_toolkit.core.domain.schemas import (
     SUPPORTED_ATTACHMENT_MEDIA_TYPES,
@@ -50,6 +51,9 @@ _FINISH_REASONS = {
 _TOOL_CHOICE = {"type": "auto", "disable_parallel_tool_use": True}
 _TOOL_INSTRUCTION = "Answer only by calling the provided tool, exactly once."
 
+_CACHE_MARK = {"type": "ephemeral"}
+_MAX_CACHE_MARKS = 4
+
 
 def effort_for(reasoning_effort: str | None) -> str | None:
     """
@@ -86,7 +90,8 @@ def split_system(
 def to_content_block(attachment: Attachment) -> dict[str, Any]:
     """
     Turns an attachment into an Anthropic content block: a PDF into a `document`
-    block, an image into an `image` block, both with base64 data.
+    block, an image into an `image` block, both with base64 data, marked for the prompt
+    cache when the attachment asks for it.
 
     Raises:
         LLMAdapterError: When Anthropic cannot take the attachment's media type.
@@ -105,8 +110,11 @@ def to_content_block(attachment: Attachment) -> dict[str, Any]:
         block: dict[str, Any] = {"type": "document", "source": source}
         if attachment.name:
             block["title"] = attachment.name
-        return block
-    return {"type": "image", "source": source}
+    else:
+        block = {"type": "image", "source": source}
+    if attachment.cache:
+        block["cache_control"] = dict(_CACHE_MARK)
+    return block
 
 
 def with_attachments(
@@ -130,6 +138,50 @@ def with_attachments(
         result[index] = {**turn, "content": [*blocks, *content]}
         return result
     return [{"role": "user", "content": blocks}, *result]
+
+
+def with_cached_prefix(
+    system: str | None, cached_prefix: str | None
+) -> str | list[dict[str, Any]] | None:
+    """
+    Puts the cached prefix first in the system prompt, as a block of its own that ends
+    in Anthropic's cache mark, with the rest of the system prompt after the mark. The
+    cached part also covers the tools, which Anthropic reads before the system prompt.
+    """
+    if cached_prefix is None:
+        return system
+    blocks: list[dict[str, Any]] = [
+        {"type": "text", "text": cached_prefix, "cache_control": dict(_CACHE_MARK)}
+    ]
+    if system is not None:
+        blocks.append({"type": "text", "text": system})
+    return blocks
+
+
+def _check_cache_marks(
+    attachments: Sequence[Attachment], cached_prefix: str | None
+) -> None:
+    marks = sum(attachment.cache for attachment in attachments)
+    marks += cached_prefix is not None
+    if marks > _MAX_CACHE_MARKS:
+        raise LLMAdapterError(
+            f"Anthropic takes at most {_MAX_CACHE_MARKS} cache marks in a request, got "
+            f"{marks}; mark only the last attachment of a fixed group, which caches "
+            "every one before it too."
+        )
+
+
+def _merge_usage(usage: Any, update: Any) -> None:
+    """Copies onto `usage` the counts a `message_delta` event carries."""
+    for field in (
+        "output_tokens",
+        "input_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ):
+        value = getattr(update, field, None)
+        if value is not None:
+            setattr(usage, field, value)
 
 
 def _usage(usage: Any) -> CompletionUsage | None:
@@ -232,11 +284,14 @@ class AnthropicAdapter(LLMPort):
         messages: list[dict[str, Any]],
         instruction: str | None = None,
         attachments: Sequence[Attachment] = (),
+        cached_prefix: str | None = None,
     ) -> dict[str, Any]:
+        _check_cache_marks(attachments, cached_prefix)
         system, turns = split_system(messages)
         turns = with_attachments(turns, attachments)
         if instruction is not None:
             system = f"{system}\n\n{instruction}" if system else instruction
+        system = with_cached_prefix(system, cached_prefix)
         kwargs: dict[str, Any] = {
             "model": self._model,
             "max_tokens": self._max_tokens,
@@ -261,12 +316,15 @@ class AnthropicAdapter(LLMPort):
         self,
         messages: list[dict[str, str]],
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> CompletionResponse:
         """
         Sends a message to the model and returns its text response.
         """
         message = await self.anthropic_client.messages.create(
-            **self._request_kwargs(messages, attachments=attachments or ())
+            **self._request_kwargs(
+                messages, attachments=attachments or (), cached_prefix=cached_prefix
+            )
         )
         completion = to_chat_completion(message)
         content = completion.choices[0].message.content
@@ -278,6 +336,7 @@ class AnthropicAdapter(LLMPort):
         self,
         messages: list[dict[str, str]],
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> AsyncGenerator[CompletionResponse, None]:
         """
         Streams text outputs from the model, then one empty chunk carrying the usage.
@@ -285,7 +344,9 @@ class AnthropicAdapter(LLMPort):
         Raises LLMRefusalError after the usage chunk when the model stops with a refusal.
         """
         events = await self.anthropic_client.messages.create(
-            **self._request_kwargs(messages, attachments=attachments or ()),
+            **self._request_kwargs(
+                messages, attachments=attachments or (), cached_prefix=cached_prefix
+            ),
             stream=True,
         )
         message_id, model = "", self._model
@@ -307,15 +368,7 @@ class AnthropicAdapter(LLMPort):
                 stop_reason = getattr(event.delta, "stop_reason", None) or stop_reason
                 if usage is None:
                     continue
-                for field in (
-                    "output_tokens",
-                    "input_tokens",
-                    "cache_read_input_tokens",
-                    "cache_creation_input_tokens",
-                ):
-                    value = getattr(event.usage, field, None)
-                    if value is not None:
-                        setattr(usage, field, value)
+                _merge_usage(usage, event.usage)
         if usage is not None:
             yield CompletionResponse(
                 completion=_chunk(message_id, model, usage=_usage(usage)),
@@ -331,6 +384,7 @@ class AnthropicAdapter(LLMPort):
         messages: list[dict[str, str]],
         response_model: type[S],
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> CompletionResponse[S]:
         """
         Sends a message to the model and returns an instance of the response model.
@@ -339,6 +393,7 @@ class AnthropicAdapter(LLMPort):
             messages,
             instruction=_TOOL_INSTRUCTION,
             attachments=attachments or (),
+            cached_prefix=cached_prefix,
         )
         instance, message = await self.client.create_with_completion(
             response_model=response_model,
@@ -350,4 +405,79 @@ class AnthropicAdapter(LLMPort):
         return CompletionResponse(
             completion=to_chat_completion(message),
             content=instance,
+        )
+
+    async def stream_structured(
+        self,
+        messages: list[dict[str, str]],
+        response_model: type[S],
+        attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
+    ) -> AsyncGenerator[CompletionResponse[S], None]:
+        """
+        Streams the answer's data as the model writes it, then the validated response
+        model with the usage.
+
+        The request is the one `asend` makes, plus `eager_input_streaming` on the tool:
+        without it Anthropic holds back each field until it is complete.
+        """
+        from instructor.v2 import mode_registry  # only this method needs it
+
+        handlers = mode_registry.get_handlers(
+            instructor.Provider.ANTHROPIC, instructor.Mode.TOOLS
+        )
+        _, kwargs = handlers.request_handler(
+            response_model,
+            {
+                **self._request_kwargs(
+                    messages,
+                    instruction=_TOOL_INSTRUCTION,
+                    attachments=attachments or (),
+                    cached_prefix=cached_prefix,
+                ),
+                "tool_choice": _TOOL_CHOICE,
+            },
+        )
+        kwargs["tools"] = [
+            {**tool, "eager_input_streaming": True} for tool in kwargs["tools"]
+        ]
+        events = await self.anthropic_client.messages.create(**kwargs, stream=True)
+
+        message_id, model = "", self._model
+        usage: Any = None
+        stop_reason: str | None = None
+        written: list[str] = []
+
+        async def json_chunks() -> AsyncGenerator[str, None]:
+            nonlocal message_id, model, usage, stop_reason
+            async for event in events:
+                if event.type == "message_start":
+                    message_id, model = event.message.id, event.message.model
+                    usage = event.message.usage.model_copy()
+                elif event.type == "message_delta":
+                    stop_reason = event.delta.stop_reason or stop_reason
+                    if usage is not None:
+                        _merge_usage(usage, event.usage)
+                elif (
+                    event.type == "content_block_delta"
+                    and event.delta.type == "input_json_delta"
+                    and event.delta.partial_json
+                ):
+                    yield event.delta.partial_json
+
+        try:
+            async for data in partial_data(json_chunks(), written):
+                yield CompletionResponse(
+                    completion=_chunk(message_id, model), content="", partial=data
+                )
+        finally:
+            await events.close()
+        yield CompletionResponse(
+            completion=_chunk(message_id, model, usage=_usage(usage)),
+            content=final_model(
+                written,
+                response_model,
+                model=model,
+                finish_reason=_FINISH_REASONS.get(stop_reason or ""),
+            ),
         )

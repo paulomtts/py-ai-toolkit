@@ -1,6 +1,6 @@
 # Modes of Interaction
 
-The toolkit provides three primary methods for interacting with LLMs, each suited to different use cases.
+The toolkit provides several methods for interacting with LLMs, each suited to different use cases.
 
 ## chat() - Text Responses
 
@@ -66,6 +66,27 @@ async for chunk in ait.stream(
 
 **Refusals:** on Anthropic, when the model stops with `stop_reason: "refusal"`, `stream()` yields the text and the usage chunk it received, then raises `LLMRefusalError` (from `py_ai_toolkit.core.domain.errors`). Its `code` is `"content_filter"`, the code an OpenAI-compatible endpoint sets on the error event of a refused stream, so one check on `code` covers both providers.
 
+## stream_structured() - Structured Responses, Streamed
+
+Use `stream_structured()` to show a typed answer while it is written:
+
+```python
+async for response in ait.stream_structured(
+    Report, template="Write a report about {{ topic }}", topic="tides"
+):
+    if response.partial is not None:
+        show(response.partial.get("title"), response.partial.get("body"))
+report = response.content  # the last response holds the validated model
+```
+
+- Every response but the last holds the JSON data written so far in `partial`, a dict (a list for a `RootModel` of a list), and `content` is empty. Fields not reached yet are missing, a text grows, a number may still gain digits, and nothing is validated: read it only to show it.
+- The last has `partial` set to `None`, the validated model in `content`, and the call's usage in `completion.usage`.
+- **Nothing is retried**, because what was shown cannot be taken back. A cut-off, missing or misfitting answer raises `LLMAdapterError`, and a refusal raises `LLMRefusalError`, after the partial responses received so far.
+- Like `asend()`, it picks an alternative model when some are configured.
+- On Anthropic the toolkit turns on `eager_input_streaming`; without it each field would arrive only once it is complete.
+
+**Use when:** the answer is long, a person is waiting, and you need more than plain text.
+
 ## run_task() - Validated Execution
 
 Use `run_task()` for high-reliability structured outputs with validation:
@@ -119,6 +140,7 @@ vectors = [r.embedding for r in responses]
 | `chat()` | Text | No | No | Simple text generation |
 | `asend()` | Structured | No | No | Type-safe data extraction |
 | `stream()` | Text | No | Yes | Interactive UIs |
+| `stream_structured()` | Structured | No | Yes | Typed answers shown while written |
 | `run_task()` | Structured | Yes | No | Production workflows |
 | `embed()` | EmbeddingResponse | N/A | No | Single text embedding |
 | `embed_batch()` | list[EmbeddingResponse] | N/A | No | Batch text embedding |
@@ -140,4 +162,4 @@ ait = PyAIToolkit(
 response = await ait.asend(response_model=MyModel, ...)
 ```
 
-Note that `chat()` and `stream()` always use the main model, while `asend()` randomly selects from alternative models if provided.
+Note that `chat()` and `stream()` always use the main model, while `asend()` and `stream_structured()` randomly select from alternative models if provided.

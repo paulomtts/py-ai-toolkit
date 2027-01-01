@@ -141,6 +141,37 @@ async for chunk in toolkit.stream(
 
 ---
 
+#### `stream_structured()` — structured response, streamed
+
+```python
+async for response in toolkit.stream_structured(
+    Report, template="Write a report about {{ topic }}", topic="tides"
+):
+    if response.partial is not None:
+        show(response.partial)  # dict of what is written so far
+report = response.content
+```
+
+- `partial` holds the JSON data so far, not validated; `content` is empty until the end
+- The last response has `partial` `None`, the validated model in `content` and the usage
+- Nothing is retried; a bad or cut-off answer raises `LLMAdapterError`, a refusal `LLMRefusalError`
+
+---
+
+#### Prompt caching — fixed text the provider can reuse
+
+```python
+response = await toolkit.asend(
+    Answer, template="Question: {{ question }}", question=question, cached_prefix=rules
+)
+```
+
+- `cached_prefix: str | None` on `chat()`, `stream()`, `asend()`, `stream_structured()`, `run_task()` and the workflow methods; sent first, as written, never rendered
+- `Attachment(..., cache=True)` marks a file (Anthropic only; at most 4 marks in a request)
+- Check `response.completion.usage.prompt_tokens_details.cached_tokens`
+
+---
+
 #### Attachments — send a PDF or an image with the prompt
 
 ```python
@@ -154,7 +185,7 @@ response = await toolkit.asend(
 ```
 
 - `chat()`, `stream()`, `asend()` and `run_task()` take keyword-only `attachments: Sequence[Attachment] | None = None`
-- `Attachment(data: bytes, media_type: str, name: str | None = None)`; media types: `application/pdf`, `image/jpeg`, `image/png`, `image/gif`, `image/webp` (others raise `LLMAdapterError` before any request)
+- `Attachment(data: bytes, media_type: str, name: str | None = None, cache: bool = False)`; media types: `application/pdf`, `image/jpeg`, `image/png`, `image/gif`, `image/webp` (others raise `LLMAdapterError` before any request)
 - Works on both providers (Anthropic `document`/`image` blocks; OpenAI-compatible `file`/`image_url` parts). An OpenAI-compatible endpoint that answers 400/422 to a call with attachments raises `LLMAdapterError` ("the endpoint refused a request with attachments ...")
 - Not a template variable: it never reaches the formatter, and `ctx.messages` in hooks stays text-only; `BeforeLLMCallContext.attachments` holds the files
 - In `run_task()`, the task call, each retry and every validation call receive the files
@@ -388,4 +419,5 @@ result = await workflow.run("I want 5 apples")
 - **`run_task` return**: returns the model instance directly, not a `CompletionResponse`
 - **`asend` return**: returns `CompletionResponse[T]`; access the model via `.content`
 - **`count` must be odd** in all validation configs
+- **`cached_prefix` is not a template variable**: what changes between calls goes in the template, not in the prefix
 - **`attachments` is not a template variable**: it is the parameter for files; a template variable with that name raises `TypeError`, and so does an `attachments` key in `run_task`'s `kwargs`

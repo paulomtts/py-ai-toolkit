@@ -58,6 +58,7 @@ class BaseWorkflow:
         response_model: type[S] | None = None,
         echo: bool = False,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
         **kwargs: Any,
     ) -> str | S:
         """
@@ -68,6 +69,8 @@ class BaseWorkflow:
             response_model (Type[S] | None): A response model to return the response as
             echo (bool): Whether to echo the output
             attachments (Sequence[Attachment] | None): Files sent with the prompt
+            cached_prefix (str | None): Fixed text sent before the prompt and offered to
+                the provider's prompt cache
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
@@ -76,6 +79,7 @@ class BaseWorkflow:
         base_kwargs = dict[str, Any](
             template=template,
             attachments=attachments,
+            cached_prefix=cached_prefix,
             **kwargs,
         )
 
@@ -97,6 +101,7 @@ class BaseWorkflow:
         response_model: type[S] | None = None,
         echo: bool = False,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
         **kwargs: Any,
     ) -> Node[Any]:
         """
@@ -108,6 +113,7 @@ class BaseWorkflow:
             response_model (Type[S] | None): The response model to return the response as
             echo (bool): Whether to echo the output
             attachments (Sequence[Attachment] | None): Files sent with the task's prompt
+            cached_prefix (str | None): Fixed text sent before the task's prompt
             **kwargs: Additional arguments to pass to the task node.
 
         Returns:
@@ -121,6 +127,7 @@ class BaseWorkflow:
                 response_model=response_model,
                 echo=echo,
                 attachments=attachments,
+                cached_prefix=cached_prefix,
                 **kwargs,
             ),
         )
@@ -209,11 +216,12 @@ class BaseWorkflow:
         """
         IssueModel = self.ai_toolkit.inject_types(BaseIssue, [], issue)
         # The issue is judged against the task's input, files included, but a file
-        # is sent as an attachment and never rendered into the prompt as text.
+        # is sent as an attachment and never rendered into the prompt as text. The
+        # cached prefix is sent again as one, so it is not rendered a second time.
         task_input = {
             key: value
             for key, value in task_node.kwargs.items()
-            if key != "attachments"
+            if key not in ("attachments", "cached_prefix")
         }
         issue_node = Node[IssueModel](
             uuid=issue,
@@ -223,6 +231,7 @@ class BaseWorkflow:
                 "input": task_input,
                 "output": task_node.output,
                 "attachments": task_node.kwargs.get("attachments"),
+                "cached_prefix": task_node.kwargs.get("cached_prefix"),
                 "template": """
                     # Goal
                     Evaluate the output with regards to the issue. Rules:
@@ -367,6 +376,7 @@ class BaseWorkflow:
         echo: bool = False,
         *,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> TreeExecutor[S | V]:
         """
         Creates a task executor.
@@ -380,6 +390,8 @@ class BaseWorkflow:
             echo (bool): Whether to echo the output
             attachments (Sequence[Attachment] | None): Files sent with the task's
                 prompt and with every validation call
+            cached_prefix (str | None): Fixed text sent before the task's prompt and
+                before every validation call's
 
         Returns:
             TreeExecutor[S | V]: The task executor
@@ -391,6 +403,7 @@ class BaseWorkflow:
             response_model=response_model,
             echo=echo,
             attachments=attachments,
+            cached_prefix=cached_prefix,
             **kwargs,
         )
         if config.issues:
@@ -430,6 +443,7 @@ class BaseWorkflow:
         config: ValidationConfig | None = None,
         *,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> Node[S]:
         """
         Convenience method for creating a node that contains a subtree that runs a task and validates the output.
@@ -440,6 +454,7 @@ class BaseWorkflow:
             kwargs=kwargs,
             config=config,
             attachments=attachments,
+            cached_prefix=cached_prefix,
         )
         return Node[S](
             uuid=uuid,

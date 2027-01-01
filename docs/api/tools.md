@@ -52,6 +52,7 @@ async def chat(
     *,
     hooks: Hooks | None = None,
     attachments: Sequence[Attachment] | None = None,
+    cached_prefix: str | None = None,
     **kwargs: Any
 ) -> CompletionResponse
 ```
@@ -61,6 +62,7 @@ async def chat(
 - `template` (str | None): Path to prompt template file or inline prompt string
 - `hooks` (Hooks | None): Optional hooks (fires the render and LLM-call hooks)
 - `attachments` (Sequence[Attachment] | None): Files (PDFs, images) sent with the prompt; never a template variable. See [Attachments](../guide/attachments.md)
+- `cached_prefix` (str | None): Fixed text sent before the prompt and offered to the provider's prompt cache; never a template variable. See [Prompt Caching](../guide/caching.md)
 - `**kwargs`: Variables to inject into the template
 
 **Returns:** `CompletionResponse` with text content
@@ -87,6 +89,7 @@ async def asend(
     *,
     hooks: Hooks | None = None,
     attachments: Sequence[Attachment] | None = None,
+    cached_prefix: str | None = None,
     **kwargs: Any
 ) -> CompletionResponse[T]
 ```
@@ -97,6 +100,7 @@ async def asend(
 - `template` (str | None): Path to prompt template file or inline prompt string
 - `hooks` (Hooks | None): Optional hooks (fires the render and LLM-call hooks)
 - `attachments` (Sequence[Attachment] | None): Files (PDFs, images) sent with the prompt; never a template variable. See [Attachments](../guide/attachments.md)
+- `cached_prefix` (str | None): Fixed text sent before the prompt and offered to the provider's prompt cache; never a template variable. See [Prompt Caching](../guide/caching.md)
 - `**kwargs`: Variables to inject into the template
 
 **Returns:** `CompletionResponse[T]` with structured content
@@ -127,6 +131,7 @@ async def stream(
     *,
     hooks: Hooks | None = None,
     attachments: Sequence[Attachment] | None = None,
+    cached_prefix: str | None = None,
     **kwargs: Any
 ) -> AsyncGenerator[CompletionResponse, None]
 ```
@@ -136,6 +141,7 @@ async def stream(
 - `template` (str | None): Path to prompt template file or inline prompt string
 - `hooks` (Hooks | None): Optional hooks (fires the render and LLM-call hooks)
 - `attachments` (Sequence[Attachment] | None): Files (PDFs, images) sent with the prompt; never a template variable. See [Attachments](../guide/attachments.md)
+- `cached_prefix` (str | None): Fixed text sent before the prompt and offered to the provider's prompt cache; never a template variable. See [Prompt Caching](../guide/caching.md)
 - `**kwargs`: Variables to inject into the template
 
 **Returns:** `AsyncGenerator` yielding `CompletionResponse` chunks
@@ -148,6 +154,32 @@ async for chunk in ait.stream(
 ):
     print(chunk.content, end="", flush=True)
 ```
+
+---
+
+### stream_structured()
+
+Execute a structured task and stream the answer while it is written.
+
+```python
+async def stream_structured(
+    response_model: type[T],
+    template: str | None = None,
+    *,
+    hooks: Hooks | None = None,
+    attachments: Sequence[Attachment] | None = None,
+    cached_prefix: str | None = None,
+    **kwargs: Any
+) -> AsyncGenerator[CompletionResponse[T], None]
+```
+
+**Parameters:** the same as `asend()`.
+
+**Returns:** `AsyncGenerator` yielding `CompletionResponse[T]`: while the answer grows, `partial` holds the JSON data so far, not validated, and `content` is empty; the last response has `partial` `None`, the validated model in `content` and the usage.
+
+**Raises:** `LLMRefusalError` when the model refuses; `LLMAdapterError` when the answer is cut off, missing or does not fit the model. Nothing is retried.
+
+See [Modes of Interaction](../guide/modes.md#stream_structured-structured-responses-streamed).
 
 ---
 
@@ -284,7 +316,8 @@ async def run_task(
     echo: bool = False,
     *,
     hooks: Hooks | None = None,
-    attachments: Sequence[Attachment] | None = None
+    attachments: Sequence[Attachment] | None = None,
+    cached_prefix: str | None = None
 ) -> T
 ```
 
@@ -297,6 +330,7 @@ async def run_task(
 - `echo` (bool): Enable debug logging
 - `hooks` (Hooks | None): Optional hooks (render, LLM-call, validation and retry hooks)
 - `attachments` (Sequence[Attachment] | None): Files sent with the task's prompt, again on each retry, and with every validation call. `kwargs` cannot hold an `attachments` key (`TypeError`). See [Attachments](../guide/attachments.md#run_task-and-validation)
+- `cached_prefix` (str | None): Fixed text sent before the task's prompt and before every validation call's. `kwargs` cannot hold a `cached_prefix` key (`TypeError`). See [Prompt Caching](../guide/caching.md)
 
 **Returns:** Instance of `response_model` with validated output
 
