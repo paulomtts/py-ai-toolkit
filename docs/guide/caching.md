@@ -44,7 +44,7 @@ Other OpenAI-compatible endpoints (Ollama and others) decide for themselves whet
 
 - **The text is too short.** Providers set a minimum, between 512 and 4,096 tokens depending on the model. Below it the call works and nothing is cached.
 - **The text changed.** One different character is a different prefix. Keep dates, names and ids out of it.
-- **The response model changed.** Anthropic reads the response model, sent as a tool, before the prefix, so calls with different response models do not share a cache, and neither do `chat()` and `asend()`. `run_task()`'s validation calls have a model of their own per issue, so they share a cache with each other's repeats, not with the task.
+- **The response model changed.** Anthropic reads the response model, sent as a tool, before the prefix, so calls with different response models do not share a cache, and neither do `chat()` and `asend()`. `asend()` and `stream_structured()` with the same model do share one. `run_task()`'s validation calls have a model of their own per issue, so they share a cache with each other's repeats, not with the task.
 - **Too much time passed.** Anthropic keeps a prefix for about five minutes after its last use.
 
 Writing to Anthropic's cache costs a little more than plain input, so mark only what is sent again soon. `usage.prompt_tokens` counts all input, cached or not.
