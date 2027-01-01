@@ -154,12 +154,13 @@ async for chunk in toolkit.stream(
 async for response in toolkit.stream_structured(
     Report, template="Write a report about {{ topic }}", topic="tides"
 ):
-    show(response.content)
+    if response.partial is not None:
+        show(response.partial)  # dict of what is written so far
 report = response.content
 ```
 
-- `partial=True` while it grows: fields not reached are `None`, nothing is validated
-- The last response has `partial=False`, the validated model and the usage
+- `partial` holds the JSON data so far, not validated; `content` is empty until the end
+- The last response has `partial` `None`, the validated model in `content` and the usage
 - Nothing is retried; a bad or cut-off answer raises `LLMAdapterError`, a refusal `LLMRefusalError`
 
 ---

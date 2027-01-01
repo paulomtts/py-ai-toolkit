@@ -6,14 +6,13 @@ from typing import Any
 
 import anthropic
 import instructor
-from instructor.v2 import mode_registry
 from openai.types.chat import ChatCompletion, ChatCompletionChunk, ChatCompletionMessage
 from openai.types.chat.chat_completion import Choice
 from openai.types.chat.chat_completion_chunk import Choice as ChunkChoice
 from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.completion_usage import CompletionUsage, PromptTokensDetails
 
-from py_ai_toolkit.adapters.structured_stream import final_model, partial_models
+from py_ai_toolkit.adapters.structured_stream import final_model, partial_data
 from py_ai_toolkit.core.domain.errors import LLMAdapterError, LLMRefusalError
 from py_ai_toolkit.core.domain.schemas import (
     SUPPORTED_ATTACHMENT_MEDIA_TYPES,
@@ -416,12 +415,14 @@ class AnthropicAdapter(LLMPort):
         cached_prefix: str | None = None,
     ) -> AsyncGenerator[CompletionResponse[S], None]:
         """
-        Streams the response model as the model writes it, then the validated one with
-        the usage.
+        Streams the answer's data as the model writes it, then the validated response
+        model with the usage.
 
         The request is the one `asend` makes, plus `eager_input_streaming` on the tool:
         without it Anthropic holds back each field until it is complete.
         """
+        from instructor.v2 import mode_registry  # only this method needs it
+
         handlers = mode_registry.get_handlers(
             instructor.Provider.ANTHROPIC, instructor.Mode.TOOLS
         )
@@ -462,20 +463,19 @@ class AnthropicAdapter(LLMPort):
                     and event.delta.type == "input_json_delta"
                     and event.delta.partial_json
                 ):
-                    written.append(event.delta.partial_json)
                     yield event.delta.partial_json
 
         try:
-            async for partial in partial_models(json_chunks(), response_model):
+            async for data in partial_data(json_chunks(), written):
                 yield CompletionResponse(
-                    completion=_chunk(message_id, model), content=partial, partial=True
+                    completion=_chunk(message_id, model), content="", partial=data
                 )
         finally:
             await events.close()
         yield CompletionResponse(
             completion=_chunk(message_id, model, usage=_usage(usage)),
             content=final_model(
-                "".join(written),
+                written,
                 response_model,
                 model=model,
                 finish_reason=_FINISH_REASONS.get(stop_reason or ""),

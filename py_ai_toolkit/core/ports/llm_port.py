@@ -110,9 +110,9 @@ class LLMPort(ABC):
         """
         Streams a structured answer as it is written.
 
-        Yields one response per change with `partial=True`, then one last response with
-        `partial=False` whose content is the validated model and whose completion
-        carries the usage. Not abstract, so a port written before it keeps working.
+        Yields one response per change with the data so far in `partial`, then one last
+        response whose content is the validated model and whose completion carries the
+        usage. Not abstract, so a port written before it keeps working.
 
         Args:
             messages (list[dict[str, str]]): The messages to generate a response to

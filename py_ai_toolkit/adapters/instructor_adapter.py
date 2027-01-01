@@ -1,15 +1,13 @@
 import base64
 from collections.abc import AsyncGenerator, Iterator, Sequence
 from contextlib import contextmanager
-from http import HTTPStatus
 from typing import Any
 
 import instructor
-from instructor.v2 import mode_registry
 from openai import AsyncOpenAI, BadRequestError, UnprocessableEntityError
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 
-from py_ai_toolkit.adapters.structured_stream import final_model, partial_models
+from py_ai_toolkit.adapters.structured_stream import final_model, partial_data
 from py_ai_toolkit.core.domain.errors import LLMAdapterError
 from py_ai_toolkit.core.domain.schemas import (
     SUPPORTED_ATTACHMENT_MEDIA_TYPES,
@@ -254,10 +252,7 @@ class InstructorAdapter(LLMPort):
             )
         response = output.choices[0].message.content
         if not response:
-            raise LLMAdapterError(
-                status_code=HTTPStatus.SERVICE_UNAVAILABLE.value,
-                message="No response from the model",
-            )
+            raise LLMAdapterError("No response from the model")
         return CompletionResponse(
             completion=output,
             content=response,
@@ -334,10 +329,7 @@ class InstructorAdapter(LLMPort):
                 messages=self._messages(messages, attachments, cached_prefix),  # type: ignore
             )
         if not instance:
-            raise LLMAdapterError(
-                status_code=HTTPStatus.SERVICE_UNAVAILABLE.value,
-                message="No response content from the model",
-            )
+            raise LLMAdapterError("No response content from the model")
         return CompletionResponse(
             completion=completion,
             content=instance,
@@ -351,8 +343,8 @@ class InstructorAdapter(LLMPort):
         cached_prefix: str | None = None,
     ) -> AsyncGenerator[CompletionResponse[S], None]:
         """
-        Streams the response model as the LLM writes it, then the validated one with the
-        usage.
+        Streams the answer's data as the LLM writes it, then the validated response model
+        with the usage.
 
         Args:
             messages (list[dict[str, str]]): The messages to generate a response to
@@ -363,6 +355,8 @@ class InstructorAdapter(LLMPort):
         Returns:
             AsyncGenerator[CompletionResponse[T], None]: The partial and final responses
         """
+        from instructor.v2 import mode_registry  # only this method needs it
+
         handlers = mode_registry.get_handlers(
             instructor.Provider.OPENAI, instructor.Mode.JSON
         )
@@ -386,22 +380,15 @@ class InstructorAdapter(LLMPort):
                     finish_reason = chunk.choices[0].finish_reason or finish_reason
                 yield chunk
 
-        async def json_chunks(output: Any) -> AsyncGenerator[str, None]:
-            async for text in handlers.stream_extractor_async(seen(output)):
-                if text:
-                    written.append(text)
-                    yield text
-
         with self._refusals(attachments):
             output = await self.openai_client.chat.completions.create(
                 **kwargs, stream=True, stream_options={"include_usage": True}
             )
             try:
-                async for partial in partial_models(
-                    json_chunks(output), response_model
-                ):
+                json_chunks = handlers.stream_extractor_async(seen(output))
+                async for data in partial_data(json_chunks, written):
                     yield CompletionResponse(
-                        completion=last_chunk, content=partial, partial=True
+                        completion=last_chunk, content="", partial=data
                     )
             finally:
                 await output.close()
@@ -410,7 +397,7 @@ class InstructorAdapter(LLMPort):
         yield CompletionResponse(
             completion=last_chunk,
             content=final_model(
-                "".join(written),
+                written,
                 response_model,
                 model=self._model,
                 finish_reason=finish_reason,

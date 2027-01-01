@@ -2,6 +2,8 @@ import asyncio
 import contextlib
 import importlib
 import json
+from datetime import date
+from typing import Annotated, Literal
 
 import openai
 import pytest
@@ -9,7 +11,7 @@ import pytest
 anthropic = pytest.importorskip("anthropic")
 httpx2 = pytest.importorskip("httpx2")
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 from py_ai_toolkit import Attachment, Hooks
 from py_ai_toolkit.core.domain.errors import LLMAdapterError, LLMRefusalError
@@ -198,11 +200,15 @@ def test_the_answer_grows_and_ends_validated_with_the_usage(provider):
     toolkit, _ = _toolkit(provider)
     *partials, last = _stream(toolkit)
 
-    assert partials and all(r.partial for r in partials)
-    assert all(isinstance(r.content, Note) for r in partials)
-    assert (partials[0].content.title, partials[0].content.body) == ("Ol", None)
-    assert next(r.content.body for r in partials if r.content.body) == "um"
-    assert last.partial is False
+    assert [r.partial for r in partials] == [
+        {"title": "Ol"},
+        {"title": "Olá"},
+        {"title": "Olá", "body": "um"},
+        {"title": "Olá", "body": "um dois"},
+        {"title": "Olá", "body": "um dois", "score": 3},
+    ]
+    assert all(r.content == "" for r in partials)
+    assert last.partial is None
     assert last.content == ANSWER
     assert last.completion.usage.prompt_tokens == 100
     assert last.completion.usage.completion_tokens == 25
@@ -247,7 +253,7 @@ def test_an_answer_that_does_not_fit_raises_and_never_ends_as_final(provider, pi
 
     with pytest.raises(LLMAdapterError, match="Note"):
         asyncio.run(run())
-    assert all(r.partial for r in seen)
+    assert all(r.partial is not None for r in seen)
 
 
 @pytest.mark.parametrize(
@@ -266,6 +272,58 @@ def test_a_refusal_raises_the_refusal_error(provider, stop):
     toolkit, _ = _toolkit(provider, pieces=PIECES[:2], stop=stop)
     with pytest.raises(LLMRefusalError):
         _stream(toolkit)
+
+
+@pytest.mark.parametrize(
+    ("stop", "error", "words"),
+    [
+        ("content_filter", LLMRefusalError, "refused"),
+        ("length", LLMAdapterError, "token limit"),
+        ("stop", LLMAdapterError, "not JSON"),
+    ],
+)
+def test_plain_text_is_reported_by_the_reason_it_stopped(stop, error, words):
+    toolkit, _ = _toolkit("openai", pieces=["I'm sorry, ", "I can't."], stop=stop)
+    with pytest.raises(error, match=words):
+        _stream(toolkit)
+
+
+class Cat(BaseModel):
+    kind: Literal["cat"]
+    born: date
+
+
+class Dog(BaseModel):
+    kind: Literal["dog"]
+
+
+class Pets(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    pets: list[Annotated[Cat | Dog, Field(discriminator="kind")]]
+    seen: date
+
+    def model_post_init(self, _context):
+        self.pets[0].kind.upper()
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_models_whose_half_written_form_would_not_build_are_streamed(provider):
+    text = '{"pets": [{"kind": "cat", "born": "2026-01-02"}], "seen": "2026-01-03"}'
+    toolkit, _ = _toolkit(provider, pieces=list(text))
+    *partials, last = asyncio.run(_collect(toolkit.stream_structured(Pets, "x")))
+    assert {"pets": [{"kind": "cat"}]} in [r.partial for r in partials]
+    assert last.content == Pets.model_validate_json(text)
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_a_root_model_is_streamed_as_its_list(provider):
+    toolkit, _ = _toolkit(provider, pieces=["[1, ", "2, ", "3]"])
+    *partials, last = asyncio.run(
+        _collect(toolkit.stream_structured(RootModel[list[int]], "x"))
+    )
+    assert [r.partial for r in partials] == [[1], [1, 2], [1, 2, 3]]
+    assert last.content.root == [1, 2, 3]
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)
@@ -293,7 +351,7 @@ def test_a_caller_may_stop_reading_early(provider):
             await stream.aclose()
             return response
 
-    assert asyncio.run(run()).partial is True
+    assert asyncio.run(run()).partial == {"title": "Ol"}
     assert len(bodies) == 1
 
 
@@ -314,7 +372,7 @@ def test_hooks_see_the_call_and_its_final_response():
     assert before.cached_prefix == RULES
     assert before.messages == [{"role": "system", "content": "Summarise: x"}]
     assert after.response.content == ANSWER
-    assert after.response.partial is False
+    assert after.response.partial is None
 
 
 # ── cached_prefix and Attachment.cache ─────────────────────────────────────────
@@ -448,4 +506,4 @@ def test_an_older_port_keeps_working_and_says_it_cannot_stream_structured():
 
 
 def test_a_response_is_not_partial_unless_it_says_so():
-    assert CompletionResponse.model_fields["partial"].default is False
+    assert CompletionResponse.model_fields["partial"].default is None

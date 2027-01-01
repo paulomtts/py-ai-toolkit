@@ -144,7 +144,7 @@ the task and with every validation call. `attachments` is not a template variabl
 async for response in toolkit.stream_structured(
     Report, template="Write a report about {{ topic }}", topic="tides"
 ):
-    print(response.content)  # grows; fields not reached yet are None
+    print(response.partial)  # the data written so far; None on the last response
 report = response.content  # the last one is validated and carries the usage
 ```
 

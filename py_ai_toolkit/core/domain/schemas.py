@@ -1,5 +1,5 @@
 import os
-from typing import Generic, Literal, TypeVar
+from typing import Any, Generic, Literal, TypeVar
 
 from openai.types.chat import ChatCompletion, ChatCompletionChunk
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -32,9 +32,9 @@ class CompletionResponse(BaseModel, Generic[S]):
 
     completion: ChatCompletion | ChatCompletionChunk
     content: str | S
-    partial: bool = False
-    """True on a `stream_structured()` response whose content is still being written:
-    fields not reached yet are None and nothing in it has been validated."""
+    partial: dict[str, Any] | list[Any] | None = None
+    """On a `stream_structured()` response whose answer is still being written, the JSON
+    data so far, not validated; `content` is empty then. None on every other response."""
 
     @property
     def response_model(self) -> S:

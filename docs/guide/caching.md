@@ -55,4 +55,4 @@ Writing to Anthropic's cache costs a little more than plain input, so mark only 
 
 ## Upgrading: a Template Variable Named `cached_prefix`
 
-`cached_prefix` is a parameter now, never a template variable. A `cached_prefix` key inside `run_task()`'s `kwargs` raises `TypeError`.
+`cached_prefix` is a parameter now, never a template variable. A template that used a variable of that name has to rename it: its text would now be sent before the prompt, and `{{ cached_prefix }}` would render empty. A `cached_prefix` key inside `run_task()`'s `kwargs` raises `TypeError`.

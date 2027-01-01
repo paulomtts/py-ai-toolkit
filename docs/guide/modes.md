@@ -74,12 +74,13 @@ Use `stream_structured()` to show a typed answer while it is written:
 async for response in ait.stream_structured(
     Report, template="Write a report about {{ topic }}", topic="tides"
 ):
-    show(response.content.title, response.content.body)  # None until it is reached
+    if response.partial is not None:
+        show(response.partial.get("title"), response.partial.get("body"))
 report = response.content  # the last response holds the validated model
 ```
 
-- Every response but the last has `partial=True`. Its content is the model as far as it is written: fields not reached yet are `None`, and nothing is validated, so read it only to show it.
-- The last has `partial=False`, the validated model, and the call's usage in `completion.usage`.
+- Every response but the last holds the JSON data written so far in `partial`, a dict (a list for a `RootModel` of a list), and `content` is empty. Fields not reached yet are missing, a text grows, a number may still gain digits, and nothing is validated: read it only to show it.
+- The last has `partial` set to `None`, the validated model in `content`, and the call's usage in `completion.usage`.
 - **Nothing is retried**, because what was shown cannot be taken back. A cut-off, missing or misfitting answer raises `LLMAdapterError`, and a refusal raises `LLMRefusalError`, after the partial responses received so far.
 - Like `asend()`, it picks an alternative model when some are configured.
 - On Anthropic the toolkit turns on `eager_input_streaming`; without it each field would arrive only once it is complete.

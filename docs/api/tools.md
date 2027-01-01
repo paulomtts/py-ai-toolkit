@@ -175,7 +175,7 @@ async def stream_structured(
 
 **Parameters:** the same as `asend()`.
 
-**Returns:** `AsyncGenerator` yielding `CompletionResponse[T]`: `partial=True` while the answer grows (fields not reached are `None`, nothing is validated), then one last response with `partial=False`, the validated model and the usage.
+**Returns:** `AsyncGenerator` yielding `CompletionResponse[T]`: while the answer grows, `partial` holds the JSON data so far, not validated, and `content` is empty; the last response has `partial` `None`, the validated model in `content` and the usage.
 
 **Raises:** `LLMRefusalError` when the model refuses; `LLMAdapterError` when the answer is cut off, missing or does not fit the model. Nothing is retried.
 

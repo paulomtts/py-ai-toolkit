@@ -2,6 +2,7 @@ import os
 import random
 import time
 from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import aclosing
 from typing import Any, TypeVar
 
 from pydantic import BaseModel
@@ -563,10 +564,10 @@ class PyAIToolkit:
         """
         Execute a structured task and stream the answer while it is written.
 
-        Every response but the last has `partial=True`: its content is the model as far
-        as it is written, with None in the fields not reached yet, and is not validated.
-        The last has `partial=False`, the validated model and the call's usage. Nothing
-        is retried, because what was already streamed cannot be taken back.
+        Every response but the last holds in `partial` the JSON data written so far, not
+        validated. The last has `partial` None, the validated model in `content` and the
+        call's usage. Nothing is retried, because what was already streamed cannot be
+        taken back.
 
         Args:
             response_model (Type[T]): The model to return the response as
@@ -606,13 +607,15 @@ class PyAIToolkit:
 
         last_response = None
         start = time.perf_counter()
-        async for response in client.stream_structured(
+        responses = client.stream_structured(
             messages=messages,
             response_model=response_model,
             **_port_kwargs(files, prefix),
-        ):
-            last_response = response
-            yield response
+        )
+        async with aclosing(responses):  # a caller may stop reading early
+            async for response in responses:
+                last_response = response
+                yield response
 
         elapsed_ms = (time.perf_counter() - start) * 1000
         if hooks and last_response is not None:
