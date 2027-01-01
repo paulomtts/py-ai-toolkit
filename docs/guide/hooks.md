@@ -50,6 +50,7 @@ The toolkit fires hooks at eleven points in the pipeline:
 | `chat()` | Yes | Yes | -- | -- | -- |
 | `stream()` | Yes | Yes | -- | -- | -- |
 | `asend()` | Yes | Yes | -- | -- | -- |
+| `stream_structured()` | Yes | Yes | -- | -- | -- |
 | `run_task()` | Yes | Yes | -- | Yes | -- |
 | `embed()` | -- | -- | `after_embed` | -- | -- |
 | `embed_batch()` | -- | -- | `after_embed_batch` | -- | -- |
@@ -115,6 +116,7 @@ async def on_before_llm(ctx: BeforeLLMCallContext) -> None:
     print(ctx.model)  # str - model name
     print(ctx.response_model)  # Type | None - None for chat/stream
     print(ctx.attachments)  # tuple[Attachment, ...] - the call's files, () if none
+    print(ctx.cached_prefix)  # str | None - the text sent before the prompt
 ```
 
 `ctx.messages` holds only the rendered prompt; the call's files are in `ctx.attachments`, never in the messages. See [Attachments](attachments.md#hooks).
@@ -233,7 +235,7 @@ result = await toolkit.run_task(
 - Hooks are **async functions**. They are awaited inline in the pipeline.
 - If a hook raises an exception, it **propagates to the caller**. Keep your hooks simple and handle errors within them if needed.
 - `elapsed_ms` in `AfterLLMCallContext` measures **API latency only**, not template rendering or validation time.
-- For `stream()`, the `after_llm_call` hook fires after the stream completes and receives the last chunk as the response.
+- For `stream()` and `stream_structured()`, the `after_llm_call` hook fires after the stream completes and receives the last chunk as the response.
 - `before_classify` fires only after `classify()`'s guards pass: it does not fire when no classifier is configured, when `questions` is empty, or when a question name is empty or not a string.
 - `after_classify` fires on success only. If the classifier call raises, it does not fire.
 - `elapsed_ms` in `AfterClassifyContext` measures the classifier call only.

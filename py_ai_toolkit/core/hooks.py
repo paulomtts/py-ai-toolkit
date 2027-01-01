@@ -34,6 +34,7 @@ class BeforeLLMCallContext:
     model: str
     response_model: type | None
     attachments: tuple[Attachment, ...] = ()
+    cached_prefix: str | None = None
 
 
 @dataclass(frozen=True)

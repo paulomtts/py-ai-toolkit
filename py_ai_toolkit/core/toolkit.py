@@ -65,12 +65,36 @@ def _attachment_tuple(attachments: Any) -> tuple[Attachment, ...]:
     return tuple(attachments)
 
 
-def _attachment_kwargs(attachments: tuple[Attachment, ...]) -> dict[str, Any]:
+def _checked_prefix(cached_prefix: Any) -> str | None:
     """
-    The port is sent `attachments=` only when there is at least one, so a port
-    written before the parameter existed keeps working for every other call.
+    Checks the `cached_prefix` parameter; a blank one counts as none.
+
+    Raises:
+        TypeError: When the value is not a string.
     """
-    return {"attachments": attachments} if attachments else {}
+    if cached_prefix is None:
+        return None
+    if not isinstance(cached_prefix, str):
+        raise TypeError(
+            f"cached_prefix must be a str, got {type(cached_prefix).__name__}; a "
+            "template variable can no longer be named 'cached_prefix'."
+        )
+    return cached_prefix if cached_prefix.strip() else None
+
+
+def _port_kwargs(
+    attachments: tuple[Attachment, ...], cached_prefix: str | None
+) -> dict[str, Any]:
+    """
+    The port is sent `attachments=` and `cached_prefix=` only when the call has them,
+    so a port written before they existed keeps working for every other call.
+    """
+    kwargs: dict[str, Any] = {}
+    if attachments:
+        kwargs["attachments"] = attachments
+    if cached_prefix is not None:
+        kwargs["cached_prefix"] = cached_prefix
+    return kwargs
 
 
 class PyAIToolkit:
@@ -346,6 +370,7 @@ class PyAIToolkit:
         *,
         hooks: Hooks | None = None,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
         **kwargs: Any,
     ) -> CompletionResponse:
         """
@@ -356,12 +381,15 @@ class PyAIToolkit:
             hooks (Hooks | None): Optional hooks to fire before/after LLM call
             attachments (Sequence[Attachment] | None): Files sent with the prompt;
                 never passed to the prompt formatter
+            cached_prefix (str | None): Fixed text sent before the prompt and offered to
+                the provider's prompt cache; never passed to the prompt formatter
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
             CompletionResponse: The response from the LLM with text content
         """
         files = _attachment_tuple(attachments)
+        prefix = _checked_prefix(cached_prefix)
         messages = await self._prepare_messages(template, hooks=hooks, **kwargs)
 
         if hooks:
@@ -372,12 +400,13 @@ class PyAIToolkit:
                     model=self.llm_client._model,
                     response_model=None,
                     attachments=files,
+                    cached_prefix=prefix,
                 ),
             )
 
         start = time.perf_counter()
         response = await self.llm_client.chat(
-            messages=messages, **_attachment_kwargs(files)
+            messages=messages, **_port_kwargs(files, prefix)
         )
         elapsed_ms = (time.perf_counter() - start) * 1000
 
@@ -399,6 +428,7 @@ class PyAIToolkit:
         *,
         hooks: Hooks | None = None,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
         **kwargs: Any,
     ) -> AsyncGenerator[CompletionResponse, None]:
         """
@@ -409,12 +439,15 @@ class PyAIToolkit:
             hooks (Hooks | None): Optional hooks to fire before/after LLM call
             attachments (Sequence[Attachment] | None): Files sent with the prompt;
                 never passed to the prompt formatter
+            cached_prefix (str | None): Fixed text sent before the prompt and offered to
+                the provider's prompt cache; never passed to the prompt formatter
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
             AsyncGenerator[CompletionResponse, None]: Stream of responses from the LLM
         """
         files = _attachment_tuple(attachments)
+        prefix = _checked_prefix(cached_prefix)
         messages = await self._prepare_messages(template, hooks=hooks, **kwargs)
 
         if hooks:
@@ -425,13 +458,14 @@ class PyAIToolkit:
                     model=self.llm_client._model,
                     response_model=None,
                     attachments=files,
+                    cached_prefix=prefix,
                 ),
             )
 
         last_response = None
         start = time.perf_counter()
         async for response in self.llm_client.stream(
-            messages=messages, **_attachment_kwargs(files)
+            messages=messages, **_port_kwargs(files, prefix)
         ):
             last_response = response
             yield response
@@ -454,6 +488,7 @@ class PyAIToolkit:
         *,
         hooks: Hooks | None = None,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
         **kwargs: Any,
     ) -> CompletionResponse[T]:
         """
@@ -465,12 +500,15 @@ class PyAIToolkit:
             hooks (Hooks | None): Optional hooks to fire before/after LLM call
             attachments (Sequence[Attachment] | None): Files sent with the prompt;
                 never passed to the prompt formatter
+            cached_prefix (str | None): Fixed text sent before the prompt and offered to
+                the provider's prompt cache; never passed to the prompt formatter
             **kwargs: Additional arguments to pass to the prompt formatter
 
         Returns:
             CompletionResponse[T]: The response from the LLM with structured content
         """
         files = _attachment_tuple(attachments)
+        prefix = _checked_prefix(cached_prefix)
         client = self.llm_client
         if self.alternative_llm_clients:
             client = random.choice(self.alternative_llm_clients)
@@ -484,6 +522,7 @@ class PyAIToolkit:
                     model=client._model,
                     response_model=response_model,
                     attachments=files,
+                    cached_prefix=prefix,
                 ),
             )
 
@@ -491,7 +530,7 @@ class PyAIToolkit:
         response = await client.asend(
             messages=messages,
             response_model=response_model,
-            **_attachment_kwargs(files),
+            **_port_kwargs(files, prefix),
         )
         elapsed_ms = (time.perf_counter() - start) * 1000
 
@@ -511,6 +550,81 @@ class PyAIToolkit:
             )
         return response
 
+    async def stream_structured(
+        self,
+        response_model: type[T],
+        template: str | None = None,
+        *,
+        hooks: Hooks | None = None,
+        attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
+        **kwargs: Any,
+    ) -> AsyncGenerator[CompletionResponse[T], None]:
+        """
+        Execute a structured task and stream the answer while it is written.
+
+        Every response but the last has `partial=True`: its content is the model as far
+        as it is written, with None in the fields not reached yet, and is not validated.
+        The last has `partial=False`, the validated model and the call's usage. Nothing
+        is retried, because what was already streamed cannot be taken back.
+
+        Args:
+            response_model (Type[T]): The model to return the response as
+            path (str): Path to the prompt template file
+            hooks (Hooks | None): Optional hooks to fire before/after LLM call
+            attachments (Sequence[Attachment] | None): Files sent with the prompt;
+                never passed to the prompt formatter
+            cached_prefix (str | None): Fixed text sent before the prompt and offered to
+                the provider's prompt cache; never passed to the prompt formatter
+            **kwargs: Additional arguments to pass to the prompt formatter
+
+        Returns:
+            AsyncGenerator[CompletionResponse[T], None]: The partial and final responses
+
+        Raises:
+            LLMRefusalError: When the model refuses to answer
+            LLMAdapterError: When the answer is cut off, missing or does not fit the model
+        """
+        files = _attachment_tuple(attachments)
+        prefix = _checked_prefix(cached_prefix)
+        client = self.llm_client
+        if self.alternative_llm_clients:
+            client = random.choice(self.alternative_llm_clients)
+        messages = await self._prepare_messages(template, hooks=hooks, **kwargs)
+
+        if hooks:
+            await _fire_hook(
+                hooks.before_llm_call,
+                BeforeLLMCallContext(
+                    messages=messages,
+                    model=client._model,
+                    response_model=response_model,
+                    attachments=files,
+                    cached_prefix=prefix,
+                ),
+            )
+
+        last_response = None
+        start = time.perf_counter()
+        async for response in client.stream_structured(
+            messages=messages,
+            response_model=response_model,
+            **_port_kwargs(files, prefix),
+        ):
+            last_response = response
+            yield response
+
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        if hooks and last_response is not None:
+            await _fire_hook(
+                hooks.after_llm_call,
+                AfterLLMCallContext(
+                    response=last_response,
+                    model=client._model,
+                    elapsed_ms=elapsed_ms,
+                ),
+            )
+
     async def run_task(
         self,
         template: str,
@@ -521,6 +635,7 @@ class PyAIToolkit:
         *,
         hooks: Hooks | None = None,
         attachments: Sequence[Attachment] | None = None,
+        cached_prefix: str | None = None,
     ) -> T:
         """
 
@@ -534,6 +649,9 @@ class PyAIToolkit:
             hooks: Optional hooks to fire during execution.
             attachments: Files sent with the task's prompt and with every
                 validation call. Not a key of `kwargs`.
+            cached_prefix: Fixed text sent before the task's prompt and before every
+                validation call's, offered to the provider's prompt cache. Not a key
+                of `kwargs`.
 
         Returns:
             The output of the task.
@@ -541,10 +659,16 @@ class PyAIToolkit:
         from py_ai_toolkit.core.base import BaseWorkflow
 
         files = _attachment_tuple(attachments)
+        prefix = _checked_prefix(cached_prefix)
         if "attachments" in kwargs:
             raise TypeError(
                 "run_task's kwargs cannot hold an 'attachments' key; pass files "
                 "through the attachments parameter and rename the template variable."
+            )
+        if "cached_prefix" in kwargs:
+            raise TypeError(
+                "run_task's kwargs cannot hold a 'cached_prefix' key; pass the text "
+                "through the cached_prefix parameter and rename the template variable."
             )
 
         workflow = BaseWorkflow(
@@ -560,6 +684,7 @@ class PyAIToolkit:
             config=config,
             echo=echo,
             attachments=files,
+            cached_prefix=prefix,
         )
         results = await executor.run()
         return results[0].output

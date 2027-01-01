@@ -32,6 +32,9 @@ class CompletionResponse(BaseModel, Generic[S]):
 
     completion: ChatCompletion | ChatCompletionChunk
     content: str | S
+    partial: bool = False
+    """True on a `stream_structured()` response whose content is still being written:
+    fields not reached yet are None and nothing in it has been validated."""
 
     @property
     def response_model(self) -> S:
@@ -53,13 +56,19 @@ SUPPORTED_ATTACHMENT_MEDIA_TYPES = (
 
 
 class Attachment(BaseModel):
-    """A file sent with a prompt: its bytes and its media type."""
+    """
+    A file sent with a prompt: its bytes and its media type.
+
+    `cache` offers the file, and everything sent before it, to the provider's prompt
+    cache. Anthropic needs the mark; a provider that caches by itself ignores it.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     data: bytes
     media_type: str
     name: str | None = None
+    cache: bool = False
 
     @field_validator("data")
     def validate_data(cls, v: bytes) -> bytes:

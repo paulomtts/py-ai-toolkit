@@ -22,7 +22,7 @@ classifiers = [
 requires-python = ">=3.11"
 dependencies = [
     "grafo>=0.2.36",
-    "instructor>=1.13.0",
+    "instructor>=1.18.0",
     "openai>=1.104.2",
     "pydantic>=2.12.4",
     "python-dotenv>=1.2.1",
