@@ -41,6 +41,7 @@ dev = [
 ]
 docs = [
     "mkdocs",
+    "mkdocs-material",
 ]
 jev = [
     "typesafe-sdk>=0.6.0",
