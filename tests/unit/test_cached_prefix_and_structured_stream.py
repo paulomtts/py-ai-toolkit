@@ -338,7 +338,10 @@ def test_a_raw_line_break_in_a_streamed_string_is_kept(provider):
     toolkit, _ = _toolkit(
         provider, pieces=['{"title": "a\nb", ', '"body": "c", "score": 0}']
     )
-    assert _stream(toolkit)[-1].content.title == "a\nb"
+    *partials, last = _stream(toolkit)
+    assert partials[0].partial == {"title": "a\nb"}
+    assert partials[-1].partial == {"title": "a\nb", "body": "c", "score": 0}
+    assert last.content.title == "a\nb"
 
 
 @pytest.mark.parametrize("provider", PROVIDERS)

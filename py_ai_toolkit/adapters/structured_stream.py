@@ -2,6 +2,7 @@
 it arrives, and the checks the finished answer has to pass."""
 
 import json
+import re
 from collections.abc import AsyncGenerator
 from typing import Any
 
@@ -10,6 +11,26 @@ from pydantic_core import from_json
 
 from py_ai_toolkit.core.domain.errors import LLMAdapterError, LLMRefusalError
 from py_ai_toolkit.core.domain.schemas import S
+
+_STRING = re.compile(r'"(?:[^"\\]|\\.)*"?', re.DOTALL)
+_CONTROL = re.compile(r"[\x00-\x1f]")
+
+
+def _read(text: str) -> Any:
+    """
+    Parses JSON that may end anywhere. A model may write a raw line break or tab inside a
+    string, which strict JSON refuses, so on a refusal those are escaped and it tries again.
+    """
+    try:
+        return from_json(text, allow_partial="trailing-strings")
+    except ValueError:
+        escaped = _STRING.sub(
+            lambda string: _CONTROL.sub(
+                lambda char: f"\\u{ord(char[0]):04x}", string[0]
+            ),
+            text,
+        )
+        return from_json(escaped, allow_partial="trailing-strings")
 
 
 async def partial_data(
@@ -30,7 +51,7 @@ async def partial_data(
         if not text:
             continue
         try:
-            data = from_json(text, allow_partial="trailing-strings")
+            data = _read(text)
         except ValueError:
             readable = False
             continue
